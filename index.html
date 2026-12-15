@@ -22,13 +22,86 @@
     </div>
   </div>
 
-  <!-- TELA DE LOGIN -->
+  <!-- =================================================================== -->
+  <!-- TELA DE CADASTRO VIA LINK DE CONVITE (?convite=TOKEN)               -->
+  <!-- =================================================================== -->
+  <div id="telaConvite" class="auth-wrapper" style="display: none;">
+    <div class="auth-card" style="max-width: 470px;">
+      <div class="auth-header">
+        <div class="auth-icon">🔑</div>
+        <h1>Ativar Acesso do Condômino</h1>
+        <p>Confira os dados da sua unidade e escolha seu e-mail e senha</p>
+      </div>
+
+      <div id="conviteErroBox" class="alert-box alert-error" style="display: none;"></div>
+
+      <div id="conviteDadosUnidade" class="convite-resumo-box" style="display: none;">
+        <div class="convite-linha">
+          <span>Unidade / Apartamento:</span>
+          <strong id="conviteExibeApt">--</strong>
+        </div>
+        <div class="convite-linha">
+          <span>Morador / Inquilino:</span>
+          <strong id="conviteExibeMorador">--</strong>
+        </div>
+        <div class="convite-linha" id="conviteLinhaCelular" style="display: none;">
+          <span>Celular / WhatsApp:</span>
+          <strong id="conviteExibeCelular">--</strong>
+        </div>
+        <div class="convite-linha" id="conviteLinhaDataEntrada" style="display: none;">
+          <span>Data de Entrada:</span>
+          <strong id="conviteExibeDataEntrada">--</strong>
+        </div>
+        <hr style="border: 0; border-top: 1px dashed #bdc3c7; margin: 10px 0;">
+        <div class="convite-linha">
+          <span>Valor do Aluguel:</span>
+          <span id="conviteExibeAluguel">R$ 0,00</span>
+        </div>
+        <div class="convite-linha">
+          <span>Valor do Condomínio:</span>
+          <span id="conviteExibeCondominio">R$ 0,00</span>
+        </div>
+        <div class="convite-linha convite-total-destaque">
+          <span>Total Mensal (Aluguel + Condomínio):</span>
+          <strong id="conviteExibeTotal">R$ 0,00</strong>
+        </div>
+      </div>
+
+      <form id="formConvite" onsubmit="concluirCadastroConvite(event)" style="display: none;">
+        <div class="form-group">
+          <label for="conviteEmailEscolha">Escolha seu E-mail de Acesso:</label>
+          <input type="email" id="conviteEmailEscolha" placeholder="Ex: seuemail@gmail.com" required autocomplete="email">
+        </div>
+        <div class="form-group">
+          <label for="conviteSenhaEscolha">Crie sua Senha (mínimo 6 caracteres):</label>
+          <input type="password" id="conviteSenhaEscolha" placeholder="Digite uma senha" minlength="6" required autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label for="conviteSenhaConfirmar">Confirme sua Senha:</label>
+          <input type="password" id="conviteSenhaConfirmar" placeholder="Repita a senha" minlength="6" required autocomplete="new-password">
+        </div>
+        <button type="submit" id="btnConcluirConvite" class="btn-add" style="width: 100%; padding: 12px; font-size: 15px; margin-top: 6px;">
+          ✅ Criar Minha Conta e Entrar
+        </button>
+      </form>
+
+      <div style="text-align: center; margin-top: 16px;">
+        <a href="#" onclick="irParaLoginNormal(); return false;" style="font-size: 13px; color: #2980b9; text-decoration: none;">
+          Já possui cadastro? Ir para a tela de login
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- TELA DE LOGIN                                                       -->
+  <!-- =================================================================== -->
   <div id="telaLogin" class="auth-wrapper" style="display: none;">
     <div class="auth-card">
       <div class="auth-header">
         <div class="auth-icon">🏢</div>
         <h1>Portal do Condomínio</h1>
-        <p>Acesse com o usuário da sua unidade ou perfil administrativo</p>
+        <p>Acesse com o e-mail da sua unidade ou perfil administrativo</p>
       </div>
 
       <div id="avisoConfig" class="alert-box alert-warning" style="display: none;">
@@ -39,8 +112,8 @@
 
       <form id="formLogin" onsubmit="fazerLogin(event)">
         <div class="form-group">
-          <label for="loginUsuario">Unidade / Usuário</label>
-          <input type="text" id="loginUsuario" placeholder="Ex: 103, loja01 ou admin" required autocomplete="username">
+          <label for="loginUsuario">E-mail de Acesso</label>
+          <input type="email" id="loginUsuario" placeholder="Ex: admin@gmail.com ou morador@email.com" required autocomplete="email">
         </div>
         <div class="form-group">
           <label for="loginSenha">Senha</label>
@@ -65,44 +138,66 @@
       <button class="btn-danger" onclick="fazerLogout()">🚪 Sair</button>
     </div>
 
-    <div class="controls">
-      <div class="select-group">
-        <div>
-          <label for="moradorAnoSelect">Ano:</label>
-          <select id="moradorAnoSelect" onchange="carregarDadosMorador()"></select>
+    <!-- Navegação de Abas do Condômino (Aba IPTU aparece somente se houver Nº de Inscrição cadastrado) -->
+    <div class="tabs-nav">
+      <button type="button" id="moradorTabBtnAluguel" class="tab-button active" onclick="abrirAbaMorador('moradorAbaAluguel', this)">
+        💳 Aluguel e Condomínio
+      </button>
+      <button type="button" id="moradorTabBtnIptu" class="tab-button" style="display: none;" onclick="abrirAbaMorador('moradorAbaIptu', this)">
+        🏛️ IPTU
+      </button>
+      <button type="button" id="moradorTabBtnDocumentos" class="tab-button" onclick="abrirAbaMorador('moradorAbaDocumentos', this)">
+        📑 Contrato &amp; Regimento
+      </button>
+    </div>
+
+    <!-- ABA 1 DO MORADOR: ALUGUEL, CONDOMÍNIO E NOTIFICAÇÕES -->
+    <div id="moradorAbaAluguel" class="morador-tab-content" style="display: block;">
+      <div class="controls">
+        <div class="select-group">
+          <div>
+            <label for="moradorAnoSelect">Ano:</label>
+            <select id="moradorAnoSelect" onchange="carregarDadosMorador()"></select>
+          </div>
+          <div>
+            <label for="moradorMesSelect">Mês:</label>
+            <select id="moradorMesSelect" onchange="carregarDadosMorador()">
+              <option value="0">Janeiro</option>
+              <option value="1">Fevereiro</option>
+              <option value="2">Março</option>
+              <option value="3">Abril</option>
+              <option value="4">Maio</option>
+              <option value="5">Junho</option>
+              <option value="6">Julho</option>
+              <option value="7">Agosto</option>
+              <option value="8">Setembro</option>
+              <option value="9">Outubro</option>
+              <option value="10">Novembro</option>
+              <option value="11">Dezembro</option>
+            </select>
+          </div>
         </div>
-        <div>
-          <label for="moradorMesSelect">Mês:</label>
-          <select id="moradorMesSelect" onchange="carregarDadosMorador()">
-            <option value="0">Janeiro</option>
-            <option value="1">Fevereiro</option>
-            <option value="2">Março</option>
-            <option value="3">Abril</option>
-            <option value="4">Maio</option>
-            <option value="5">Junho</option>
-            <option value="6">Julho</option>
-            <option value="7">Agosto</option>
-            <option value="8">Setembro</option>
-            <option value="9">Outubro</option>
-            <option value="10">Novembro</option>
-            <option value="11">Dezembro</option>
-          </select>
-        </div>
+        <div id="moradorStatusBadge" class="badge-grande badge-pendente">🔴 Pendente</div>
       </div>
-      <div id="moradorStatusBadge" class="badge-grande badge-pendente">Status: Pendente</div>
+
+      <!-- BLOCO DE OBSERVAÇÕES, MULTAS E ADVERTÊNCIAS DO MORADOR -->
+    <div id="moradorBlocoOcorrencias" style="display: none; margin-bottom: 20px;">
+      <h3 style="color: #2c3e50; margin-bottom: 10px; font-size: 17px;">📢 Observações, Multas e Advertências</h3>
+      <div id="moradorListaOcorrencias" class="ocorrencias-morador-lista"></div>
     </div>
 
     <!-- Mensagem caso o mês ainda não tenha sido lançado pelo admin -->
     <div id="moradorSemLancamento" class="alert-box alert-warning" style="display: none; text-align: center; padding: 25px;">
-      Nenhum lançamento encontrado para sua unidade neste mês/ano ainda.
+      Nenhum lançamento financeiro encontrado para sua unidade neste mês/ano ainda.
     </div>
 
     <!-- Conteúdo do Mês do Morador -->
     <div id="moradorConteudoMes" style="display: none;">
       <div class="resumo-grid" style="margin-bottom: 20px;">
         <div class="card-resumo receita">
-          <div class="card-titulo">Valor do Aluguel</div>
+          <div class="card-titulo">Total a Pagar</div>
           <div class="card-valor" id="moradorValorTotal">R$ 0,00</div>
+          <div id="moradorDetalheAluguelCond" style="font-size: 12px; color: #555; margin-top: 5px;"></div>
         </div>
         <div class="card-resumo pix">
           <div class="card-titulo">Valor Informado / Pago</div>
@@ -117,12 +212,17 @@
       <!-- Observação do Admin caso algum comprovante tenha sido recusado -->
       <div id="moradorObsAdmin" class="alert-box alert-error" style="display: none;"></div>
 
-      <!-- Bloco de Recibo quando estiver PAGO -->
+      <!-- Aviso enquanto aguarda aprovação do Admin (ainda Pendente) -->
+      <div id="moradorAvisoAguardandoAdmin" class="alert-box alert-warning" style="display: none;">
+        ⏳ <strong>Aguardando confirmação do administrador:</strong> Seus dados de pagamento já foram enviados e estão em conferência. Este mês continuará constando como <strong>Pendente</strong> até que a administração dê baixa como <strong>Pago</strong>.
+      </div>
+
+      <!-- Bloco de Recibo quando estiver PAGO (Sem pendências) -->
       <div id="moradorBlocoPago" class="pix-box-morador" style="display: none; border-left-color: #27ae60; background: #e8f8f5;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
           <div>
-            <h3 style="color: #1e8449; margin-bottom: 4px;">✅ Pagamento Confirmado pela Administração!</h3>
-            <p style="font-size: 13px; color: #2c3e50;">Seu recibo oficial deste mês já está disponível para impressão ou PDF.</p>
+            <h3 style="color: #1e8449; margin-bottom: 4px;">✅ Sem Pendências — Pagamento Confirmado!</h3>
+            <p style="font-size: 13px; color: #2c3e50;">Seu pagamento deste mês foi confirmado pela administração. Seu recibo oficial está disponível abaixo.</p>
           </div>
           <button class="btn-recibo" style="padding: 12px 20px; font-size: 14px;" onclick="gerarReciboMorador()">
             📜 Baixar / Imprimir Recibo
@@ -130,61 +230,194 @@
         </div>
       </div>
 
-      <!-- Chave Pix para Pagamento -->
-      <div id="moradorBlocoChavePix" class="pix-box-morador">
-        <h3 style="color: #2c3e50; margin-bottom: 8px;">💠 Dados para Pagamento via Pix</h3>
-        <p id="moradorBeneficiarioPix" style="font-size: 13px; color: #555; margin-bottom: 8px;"></p>
-        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-          <input type="text" id="moradorChavePixInput" readonly value="Chave Pix não cadastrada pela administração" style="flex: 1; font-weight: bold; background: #fff;">
-          <button type="button" class="btn-copy" onclick="copiarChavePix()">📋 Copiar Chave Pix</button>
-        </div>
-      </div>
-
-      <!-- Formulário de Envio de Comprovantes (Parte 1 e Parte 2) -->
+      <!-- Formulário de Pagamento do Condômino (Escolha da Forma + Comprovante se Pix) -->
       <div id="moradorBlocoUpload" class="upload-section">
-        <h3 style="color: #2c3e50; margin-bottom: 6px;">🧾 Anexar Comprovante(s) de Pagamento Pix</h3>
-        <p style="font-size: 13px; color: #666; margin-bottom: 18px;">
-          Envie a foto, print ou PDF do comprovante. Se você pagou em duas transferências, utilize também o campo da Parte 2.
+        <h3 style="color: #2c3e50; margin-bottom: 6px;">💳 Informar Pagamento</h3>
+        <p style="font-size: 13px; color: #666; margin-bottom: 16px;">
+          Selecione a forma de pagamento utilizada. Caso escolha <strong>Pix</strong>, a chave para transferência e o campo para anexar o comprovante serão exibidos automaticamente.
         </p>
+
+        <!-- Chave Pix (exibida automaticamente quando Pix estiver selecionado) -->
+        <div id="moradorBlocoChavePix" class="pix-box-morador" style="margin-bottom: 18px;">
+          <h4 style="color: #2c3e50; margin-bottom: 6px; font-size: 15px;">💠 Chave Pix para Pagamento</h4>
+          <p id="moradorBeneficiarioPix" style="font-size: 13px; color: #555; margin-bottom: 8px;">Favorecido: Rosemeire Correa Elizeu Dutra</p>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <input type="text" id="moradorChavePixInput" readonly value="32999301068" style="flex: 1; font-weight: bold; background: #fff;">
+            <button type="button" class="btn-copy" onclick="copiarChavePix()">📋 Copiar Chave Pix</button>
+          </div>
+        </div>
+
+        <!-- Aviso e Botão WhatsApp (exibido automaticamente quando Dinheiro ou Cheque estiver selecionado) -->
+        <div id="moradorBlocoDinheiro" class="pix-box-morador" style="display: none; margin-bottom: 18px; border-left-color: #27ae60; background-color: #e8f8f5;">
+          <h4 id="moradorTituloPresencial" style="color: #1e8449; margin-bottom: 6px; font-size: 15px;">💵 Pagamento em Dinheiro</h4>
+          <p id="moradorTextoPresencial" style="font-size: 13px; color: #2c3e50; margin-bottom: 10px;">
+            Para combinar a entrega do pagamento em dinheiro, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>Otavio</strong>:
+          </p>
+          <a id="btnWhatsappDinheiro" href="https://wa.me/5532999961451" target="_blank" rel="noopener noreferrer" class="btn-add" style="text-decoration: none; padding: 11px 18px; font-size: 14px;">
+            📲 Mandar mensagem para Otavio
+          </a>
+        </div>
 
         <div class="upload-grid">
           <!-- PARTE 1 -->
           <div class="upload-card">
-            <h4>Comprovante — Parte 1 (Principal)</h4>
+            <h4>Pagamento — Parte 1 (Principal)</h4>
+            <div class="form-group">
+              <label for="moradorModo1">Forma de Pagamento:</label>
+              <select id="moradorModo1" onchange="atualizarVisibilidadePixMorador()">
+                <option value="Pix">Pix</option>
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
             <div class="form-group">
               <label for="moradorValor1">Valor Pago (R$):</label>
-              <input type="number" step="0.01" id="moradorValor1" placeholder="Ex: 2000.00">
+              <input type="number" step="0.01" id="moradorValor1" placeholder="Ex: 2000.00" oninput="atualizarLinkWhatsappDinheiro()">
             </div>
             <div class="form-group">
-              <label for="moradorDataInput">Data da Transferência:</label>
+              <label for="moradorDataInput">📅 Dia / Data do Pagamento:</label>
               <input type="date" id="moradorDataInput">
             </div>
-            <div class="form-group">
-              <label for="moradorArquivo1">Arquivo do Comprovante (Imagem ou PDF):</label>
-              <input type="file" id="moradorArquivo1" accept="image/*,application/pdf">
+            <div id="moradorBoxComprovante1" class="form-group">
+              <label for="moradorArquivo1">🧾 Comprovante Pix (Imagem ou PDF):</label>
+              <input type="file" id="moradorArquivo1" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 1)">
+              <div style="font-size: 11px; color: #7f8c8d; margin-top: 4px;">
+                Limite: PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente para &lt; 2 MB).
+              </div>
+              <div id="moradorStatusArquivo1" class="preview-anexo"></div>
+              <div id="moradorPreview1" class="preview-anexo"></div>
             </div>
-            <div id="moradorPreview1" class="preview-anexo"></div>
           </div>
 
           <!-- PARTE 2 -->
           <div class="upload-card">
-            <h4>Comprovante — Parte 2 (Opcional / Complemento)</h4>
+            <h4>Pagamento — Parte 2 (Opcional / Dividido)</h4>
             <div class="form-group">
+              <label for="moradorModo2">Forma de Pagamento (2ª Parte):</label>
+              <select id="moradorModo2" onchange="atualizarVisibilidadePixMorador()">
+                <option value="">Nenhuma (paguei tudo na Parte 1)</option>
+                <option value="Pix">Pix</option>
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
+            <div id="moradorBoxValor2" class="form-group" style="display: none;">
               <label for="moradorValor2">Valor da 2ª Parte (R$):</label>
-              <input type="number" step="0.01" id="moradorValor2" placeholder="Deixe vazio se pagou tudo na Parte 1">
+              <input type="number" step="0.01" id="moradorValor2" placeholder="Ex: 500.00" oninput="atualizarLinkWhatsappDinheiro()">
             </div>
-            <div class="form-group">
-              <label for="moradorArquivo2">Arquivo do 2º Comprovante (Opcional):</label>
-              <input type="file" id="moradorArquivo2" accept="image/*,application/pdf">
+            <div id="moradorBoxComprovante2" class="form-group" style="display: none;">
+              <label for="moradorArquivo2">🧾 2º Comprovante Pix (Imagem ou PDF):</label>
+              <input type="file" id="moradorArquivo2" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 2)">
+              <div style="font-size: 11px; color: #7f8c8d; margin-top: 4px;">
+                Limite: PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente).
+              </div>
+              <div id="moradorStatusArquivo2" class="preview-anexo"></div>
+              <div id="moradorPreview2" class="preview-anexo"></div>
             </div>
-            <div id="moradorPreview2" class="preview-anexo"></div>
           </div>
         </div>
 
         <div style="margin-top: 20px; text-align: right;">
           <button type="button" id="btnEnviarComprovante" class="btn-add" style="padding: 12px 24px; font-size: 15px;" onclick="enviarComprovantesMorador()">
-            📤 Enviar Comprovante(s) para Conferência
+            📤 Enviar Pagamento para Conferência
           </button>
+        </div>
+      </div>
+    </div>
+    </div> <!-- Fim moradorAbaAluguel -->
+
+    <!-- ABA 2 DO MORADOR: IPTU (EXIBIDA QUANDO O IMÓVEL POSSUI Nº DE INSCRIÇÃO) -->
+    <div id="moradorAbaIptu" class="morador-tab-content" style="display: none;">
+      <div class="upload-card" style="max-width: 720px; margin: 0 auto; border-left: 5px solid #2980b9;">
+        <h3 style="color: #2c3e50; margin-bottom: 6px; font-size: 19px;">🏛️ Segunda Via de IPTU — Prefeitura de Rio Pomba</h3>
+        <p style="font-size: 13px; color: #555; margin-bottom: 14px; line-height: 1.5;">
+          Siga os <strong>3 passos simples</strong> abaixo no celular ou computador (os números são copiados sem pontos para colar direto sem erro):
+        </p>
+
+        <div class="convite-resumo-box" style="margin-bottom: 16px;">
+          <div class="convite-linha">
+            <span>Unidade / Imóvel:</span>
+            <strong id="moradorIptuUnidade">--</strong>
+          </div>
+          <div class="convite-linha" id="moradorIptuLinhaEntrada" style="display: none;">
+            <span>Data de Entrada:</span>
+            <strong id="moradorIptuDataEntrada">--</strong>
+          </div>
+        </div>
+
+        <!-- Feedback visual ao copiar (sem popup travando a tela do celular) -->
+        <div id="moradorIptuFeedbackCopia" class="alert-box" style="display: none; background: #e8f8f5; border-left: 4px solid #27ae60; color: #145a32; font-weight: bold; margin-bottom: 14px;"></div>
+
+        <!-- PASSO 1: CPF DO PROPRIETÁRIO (1º campo na tela da Prefeitura) -->
+        <div class="form-group" id="moradorIptuBoxCpf" style="background: #f8f9fa; padding: 14px; border-radius: 8px; border: 1px solid #e1e8ed;">
+          <label for="moradorIptuCpfDonoInput" style="font-size: 14px; margin-bottom: 8px;">
+            <span style="background: #2980b9; color: #fff; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-right: 6px;">Passo 1</span>
+            🪪 CPF do Proprietário (1º campo no site):
+          </label>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <input type="text" id="moradorIptuCpfDonoInput" readonly style="flex: 1; min-width: 170px; font-weight: bold; background: #fff; font-size: 16px; letter-spacing: 0.5px;">
+            <button type="button" id="btnCopiarCpfIptu" class="btn-copy" style="padding: 12px 18px; font-size: 14px; flex-shrink: 0;" onclick="copiarDadoIptu('moradorIptuCpfDonoInput', 'btnCopiarCpfIptu', 'CPF')">
+              📋 Copiar CPF
+            </button>
+          </div>
+        </div>
+
+        <!-- PASSO 2: INSCRIÇÃO DO IMÓVEL (2º campo na tela da Prefeitura) -->
+        <div class="form-group" style="background: #f8f9fa; padding: 14px; border-radius: 8px; border: 1px solid #e1e8ed;">
+          <label for="moradorIptuInscricaoInput" style="font-size: 14px; margin-bottom: 8px;">
+            <span style="background: #2980b9; color: #fff; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-right: 6px;">Passo 2</span>
+            🏛️ Inscrição do Imóvel (2º campo no site):
+          </label>
+          <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+            <input type="text" id="moradorIptuInscricaoInput" readonly style="flex: 1; min-width: 170px; font-weight: bold; background: #fff; font-size: 16px; letter-spacing: 0.5px;">
+            <button type="button" id="btnCopiarInscIptu" class="btn-copy" style="padding: 12px 18px; font-size: 14px; flex-shrink: 0;" onclick="copiarDadoIptu('moradorIptuInscricaoInput', 'btnCopiarInscIptu', 'Inscrição')">
+              📋 Copiar Inscrição
+            </button>
+          </div>
+        </div>
+
+        <!-- PASSO 3: BOTÃO ÚNICO QUE JÁ COPIA O CPF E ABRE A PREFEITURA -->
+        <div style="margin-top: 20px; text-align: center; padding: 16px; background: #ebf5fb; border-radius: 8px; border: 1px solid #aed6f1;">
+          <div style="font-size: 13px; color: #1b4f72; margin-bottom: 10px; font-weight: bold;">
+            <span style="background: #27ae60; color: #fff; padding: 2px 8px; border-radius: 12px; font-size: 12px; margin-right: 6px;">Passo 3</span>
+            Toque abaixo para copiar o CPF e abrir a Prefeitura:
+          </div>
+          <button type="button" class="btn-add" style="padding: 15px 24px; font-size: 15px; width: 100%; max-width: 380px;" onclick="copiarCpfEAbrirPortalIptu()">
+            🌐 Copiar CPF e Abrir Site do IPTU
+          </button>
+          <div style="font-size: 12px; color: #34495e; margin-top: 12px; text-align: left; background: #fff; padding: 10px 12px; border-radius: 6px; line-height: 1.55;">
+            <strong>Como fazer no celular:</strong><br>
+            1. Toque no botão verde acima — o <strong>CPF</strong> já vai copiado e o site abre.<br>
+            2. Segure o dedo no 1º campo (<em>CPF / CNPJ</em>) e toque em <strong>Colar</strong>.<br>
+            3. Volte nesta aba, toque em <strong>Copiar Inscrição</strong>, cole no 2º campo (<em>Inscrição do Imóvel</em>) e toque em <strong>Consultar</strong>.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ABA 3 DO MORADOR: CONTRATO DO APTO E REGIMENTO INTERNO -->
+    <div id="moradorAbaDocumentos" class="morador-tab-content" style="display: none;">
+      <div class="admin-grid-2">
+        <!-- Card 1: Regimento Interno (Todos veem) -->
+        <div class="upload-card" style="border-left: 5px solid #2980b9;">
+          <h3 style="color: #2c3e50; margin-bottom: 8px; font-size: 18px;">📜 Regimento Interno do Condomínio</h3>
+          <p style="font-size: 13px; color: #555; margin-bottom: 16px; line-height: 1.5;">
+            Regras de convivência, horários, uso das áreas comuns e normas gerais aplicáveis a todas as unidades.
+          </p>
+          <div id="moradorBoxRegimento">
+            <span style="color: #7f8c8d; font-size: 13px;">Carregando regimento...</span>
+          </div>
+        </div>
+
+        <!-- Card 2: Contrato Individual (Somente o inquilino do apto vê) -->
+        <div class="upload-card" style="border-left: 5px solid #27ae60;">
+          <h3 style="color: #2c3e50; margin-bottom: 8px; font-size: 18px;">📄 Meu Contrato de Locação</h3>
+          <p style="font-size: 13px; color: #555; margin-bottom: 16px; line-height: 1.5;">
+            Documento individual vinculado exclusivamente à sua unidade.
+          </p>
+          <div id="moradorBoxContrato">
+            <span style="color: #7f8c8d; font-size: 13px;">Carregando contrato...</span>
+          </div>
         </div>
       </div>
     </div>
@@ -237,28 +470,49 @@
 
     <!-- Navegação das Abas -->
     <div class="tabs-nav no-print">
-      <button class="tab-button active" onclick="abrirAba('abaAlugueis', this)">🏢 Aluguéis / Receitas</button>
+      <button class="tab-button active" onclick="abrirAba('abaAlugueis', this)">🏢 Aluguéis / Receitas <span id="badgePendentesAlugueis" class="nav-pill" style="display:none;">0</span></button>
       <button class="tab-button" onclick="abrirAba('abaGastos', this)">💸 Gastos / Despesas</button>
       <button class="tab-button" onclick="abrirAba('abaContas', this)">📅 Contas a Pagar</button>
       <button class="tab-button" id="tabBtnComprovantes" onclick="abrirAba('abaComprovantes', this)">
         🧾 Comprovantes Pix <span id="badgePendentesPix" class="nav-pill" style="display:none;">0</span>
       </button>
+      <button class="tab-button" onclick="abrirAba('abaOcorrencias', this)">⚠️ Obs, Multas & Advertências</button>
       <button class="tab-button" onclick="abrirAba('abaResumo', this)">📊 Resumo Financeiro</button>
-      <button class="tab-button" onclick="abrirAba('abaAcessos', this)">👥 Moradores & Backup</button>
+      <button class="tab-button" onclick="abrirAba('abaAcessos', this)">👥 Moradores &amp; Convites</button>
+      <button class="tab-button" onclick="abrirAba('abaDocumentos', this)">📄 Contratos &amp; Regimento</button>
     </div>
 
     <!-- ABA 1: Aluguéis -->
     <div id="abaAlugueis" class="tab-content active">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-        <h2 style="text-align: left; margin: 0;">Receita de Aluguéis</h2>
-        <button class="btn-add no-print" onclick="adicionarLinhaUnidade()">+ Adicionar Unidade</button>
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+        <h2 style="text-align: left; margin: 0;">Receita de Aluguéis e Condomínio</h2>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn-copy no-print" onclick="irParaReajusteValores()">📈 Reajustar Aluguel / Condomínio</button>
+          <button class="btn-add no-print" onclick="adicionarLinhaUnidade()">+ Adicionar Unidade</button>
+        </div>
       </div>
+
+      <!-- Configuração rápida de CPF do Dono para liberação da aba IPTU ao inquilino -->
+      <div class="pix-config-container no-print" style="padding: 11px 15px; margin-bottom: 12px;">
+        <div style="flex: 1; min-width: 220px; max-width: 340px;">
+          <label for="cpfDonoGlobal">🪪 CPF do Dono / Proprietário (exibido na aba IPTU):</label>
+          <input type="text" id="cpfDonoGlobal" placeholder="Ex: 000.000.000-00" oninput="agendarSalvar()">
+        </div>
+        <div style="flex: 2; min-width: 240px; font-size: 12px; color: #555; align-self: center;">
+          💡 Preencha o <strong>Nº Inscrição IPTU</strong> na linha do imóvel abaixo (ou na aba <em>Moradores &amp; Convites</em>) para liberar automaticamente a aba <strong>IPTU</strong> no portal daquele inquilino.
+        </div>
+      </div>
+
       <table>
         <thead>
           <tr>
             <th>Apartamento / Loja</th>
             <th>Morador / Inquilino</th>
-            <th style="width: 95px;">Valor Total</th>
+            <th style="width: 135px;">🏛️ Inscrição IPTU</th>
+            <th style="width: 90px;">Aluguel (R$)</th>
+            <th style="width: 90px;">Condomínio (R$)</th>
+            <th style="width: 85px;">Multas (R$)</th>
+            <th style="width: 95px;">Total (R$)</th>
             <th style="width: 190px;">Pagamento (Partes 1 e 2)</th>
             <th style="width: 120px;">Data Pagto</th>
             <th style="width: 80px;">Pago?</th>
@@ -308,27 +562,22 @@
       </table>
     </div>
 
-    <!-- ABA 4: Comprovantes Pix (COM VISUALIZAÇÃO E APROVAÇÃO) -->
+    <!-- ABA 4: Comprovantes Pix -->
     <div id="abaComprovantes" class="tab-content">
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 15px; gap: 10px;">
         <h2 style="text-align: left; margin: 0;">Conferência de Comprovantes Pix</h2>
         <button class="btn-pdf no-print" onclick="imprimirRelatorioPix()">🖨️ Imprimir / PDF da Tabela Pix</button>
       </div>
       
-      <div class="drive-container no-print">
+      <div class="pix-config-container no-print">
         <div style="flex: 1; min-width: 220px;">
           <label for="chavePixGlobal">💠 Chave Pix exibida aos moradores:</label>
-          <input type="text" id="chavePixGlobal" placeholder="CPF, CNPJ, E-mail, Telefone ou Chave Aleatória..." oninput="agendarSalvar()">
+          <input type="text" id="chavePixGlobal" placeholder="Ex: 32999301068" oninput="agendarSalvar()">
         </div>
         <div style="flex: 1; min-width: 220px;">
           <label for="beneficiarioPixGlobal">👤 Nome do Beneficiário (opcional):</label>
-          <input type="text" id="beneficiarioPixGlobal" placeholder="Ex: Condomínio Residencial..." oninput="agendarSalvar()">
+          <input type="text" id="beneficiarioPixGlobal" placeholder="Ex: Rosemeire Correa Elizeu Dutra" oninput="agendarSalvar()">
         </div>
-        <div style="flex: 1; min-width: 220px;">
-          <label for="linkDrive">🔗 Link da Pasta do Google Drive deste mês:</label>
-          <input type="text" id="linkDrive" placeholder="Cole o link da pasta do Google Drive..." oninput="agendarSalvar()">
-        </div>
-        <button class="btn-copy" onclick="abrirDrive()">Abrir Drive</button>
       </div>
 
       <table>
@@ -339,8 +588,7 @@
             <th style="width: 95px;">Data</th>
             <th style="width: 110px;">Valor Pix</th>
             <th>Comprovante Anexado</th>
-            <th>Nome Sugerido (Drive)</th>
-            <th style="width: 105px;">Salvo Drive?</th>
+            <th>Identificação do Comprovante</th>
             <th class="no-print" style="width: 170px;">Conferência</th>
           </tr>
         </thead>
@@ -348,7 +596,148 @@
       </table>
     </div>
 
-    <!-- ABA 5: Resumo Financeiro -->
+    <!-- ABA 5: OBSERVAÇÕES, MULTAS, ADVERTÊNCIAS E CAMPOS PERSONALIZADOS -->
+    <div id="abaOcorrencias" class="tab-content no-print">
+      <div class="upload-card" style="margin-bottom: 22px;">
+        <h3 style="margin-bottom: 8px; color: #2c3e50;">⚠️ Registrar Observação, Multa, Advertência ou Campo Personalizado</h3>
+        <p style="font-size: 13px; color: #666; margin-bottom: 16px;">
+          Selecione a unidade e o tipo de campo (ou crie um novo tipo personalizado). O registro ficará visível imediatamente no portal do condômino selecionado.
+        </p>
+
+        <form onsubmit="salvarNovaOcorrencia(event)">
+          <div class="admin-grid-2" style="gap: 15px;">
+            <div class="form-group">
+              <label for="ocorrAptSelect">Destinatário (Somente Moradores Cadastrados ou Geral):</label>
+              <select id="ocorrAptSelect" onchange="sincronizarRegrasOcorrencia('apt')" required></select>
+            </div>
+
+            <div class="form-group">
+              <label for="ocorrTipoSelect">Tipo de Campo / Categoria:</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="ocorrTipoSelect" onchange="sincronizarRegrasOcorrencia('tipo')" required style="flex: 1;"></select>
+                <button type="button" class="btn-copy" style="white-space: nowrap;" onclick="criarNovoTipoOcorrencia()">
+                  + Novo Tipo
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="avisoRegraOcorrencia" class="alert-box alert-warning" style="margin-bottom: 14px; font-size: 12px;">
+            📢 <strong>Aviso Geral:</strong> Será exibido para todos os moradores cadastrados (Multa e Advertência ficam disponíveis apenas ao selecionar um morador específico).
+          </div>
+
+          <div class="admin-grid-2" style="gap: 15px;">
+            <div class="form-group">
+              <label for="ocorrTitulo">Título / Assunto:</label>
+              <input type="text" id="ocorrTitulo" placeholder="Ex: Multa por barulho, Aviso de manutenção, Observação..." required>
+            </div>
+
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 120px;">
+                <label for="ocorrValor">Valor (R$):</label>
+                <input type="number" step="0.01" id="ocorrValor" placeholder="0.00">
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="ocorrData">Data do Registro:</label>
+                <input type="date" id="ocorrData" onchange="sincronizarMesCobrancaOcorrencia()" required>
+              </div>
+              <div class="form-group" style="flex: 1.5; min-width: 220px;">
+                <label for="ocorrMesSelect">Mês de Cobrança:</label>
+                <div style="display: flex; gap: 6px;">
+                  <select id="ocorrMesSelect" style="flex: 1.4; min-width: 120px;">
+                    <option value="0">Janeiro</option>
+                    <option value="1">Fevereiro</option>
+                    <option value="2">Março</option>
+                    <option value="3">Abril</option>
+                    <option value="4">Maio</option>
+                    <option value="5">Junho</option>
+                    <option value="6">Julho</option>
+                    <option value="7">Agosto</option>
+                    <option value="8">Setembro</option>
+                    <option value="9">Outubro</option>
+                    <option value="10">Novembro</option>
+                    <option value="11" selected>Dezembro</option>
+                  </select>
+                  <select id="ocorrAnoSelect" style="flex: 1; min-width: 88px;">
+                    <option value="2024">2024</option>
+                    <option value="2025">2025</option>
+                    <option value="2026" selected>2026</option>
+                    <option value="2027">2027</option>
+                    <option value="2028">2028</option>
+                    <option value="2029">2029</option>
+                    <option value="2030">2030</option>
+                    <option value="2031">2031</option>
+                    <option value="2032">2032</option>
+                    <option value="2033">2033</option>
+                    <option value="2034">2034</option>
+                    <option value="2035">2035</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="ocorrDescricao">Descrição / Detalhes completos:</label>
+            <textarea id="ocorrDescricao" rows="3" placeholder="Escreva os detalhes da observação, multa ou advertência..." style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-family: inherit; font-size: 13px;"></textarea>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px;">
+            <label id="labelOcorrSomarMes" style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: normal; cursor: pointer;">
+              <input type="checkbox" id="ocorrSomarMes" style="width: 16px; height: 16px;">
+              <span id="textoOcorrSomarMes">Somar este valor ao total a pagar da unidade no mês de cobrança</span>
+            </label>
+            <button type="submit" id="btnSalvarOcorrencia" class="btn-add" style="padding: 11px 22px;">
+              ➕ Registrar e Enviar ao Portal
+            </button>
+          </div>
+        </form>
+
+        <!-- Caixa exibida logo após registrar uma notificação/multa/advertência -->
+        <div id="boxOcorrenciaGerada" class="link-gerado-box" style="display: none; margin-top: 16px;">
+          <div id="textoOcorrenciaGerada" style="font-size: 13px; font-weight: bold; color: #1e8449; margin-bottom: 8px;"></div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btnEnviarOcorrenciaWhatsapp" class="btn-add" style="padding: 9px 16px;" onclick="enviarUltimaOcorrenciaWhatsApp()">
+              📲 Enviar Notificação no WhatsApp
+            </button>
+            <button type="button" class="btn-copy" style="padding: 9px 14px;" onclick="document.getElementById('boxOcorrenciaGerada').style.display='none'">
+              Fechar Aviso
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filtros e Tabela de Ocorrências -->
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+        <h3 style="margin: 0; color: #2c3e50;">📋 Histórico de Observações, Multas e Advertências</h3>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+          <select id="filtroOcorrUnidade" onchange="renderizarTabelaOcorrencias()" style="width: auto; min-width: 160px;">
+            <option value="">Todas as Unidades</option>
+          </select>
+          <select id="filtroOcorrTipo" onchange="renderizarTabelaOcorrencias()" style="width: auto; min-width: 160px;">
+            <option value="">Todos os Tipos</option>
+          </select>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 95px;">Data</th>
+            <th style="width: 105px;">Cobrança</th>
+            <th style="width: 150px;">Unidade / Morador</th>
+            <th style="width: 130px;">Tipo</th>
+            <th>Título e Descrição</th>
+            <th style="width: 105px;">Valor</th>
+            <th style="width: 135px;">Status</th>
+            <th style="width: 225px;">Ações</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaCorpoOcorrencias"></tbody>
+      </table>
+    </div>
+
+    <!-- ABA 6: Resumo Financeiro -->
     <div id="abaResumo" class="tab-content">      
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 15px; gap: 10px;">
         <h2 id="tituloResumo" style="text-align: left; margin: 0;">Balanço Financeiro</h2>
@@ -390,65 +779,290 @@
       </div>
     </div>
 
-    <!-- ABA 6: Gestão de Acessos dos Moradores e Importação/Backup -->
+    <!-- ABA 7: GESTÃO DE MORADORES, LINKS DE CONVITE E BACKUP -->
     <div id="abaAcessos" class="tab-content no-print">
       <div class="admin-grid-2">
-        <!-- Criar Novo Login para Morador -->
+        <!-- Gerador de Link de Convite com Aluguel + Condomínio -->
         <div class="upload-card">
-          <h3 style="margin-bottom: 10px; color: #2c3e50;">🔑 Cadastrar Login de Condômino</h3>
-          <p style="font-size: 13px; color: #666; margin-bottom: 15px;">
-            Crie o usuário e senha para cada apartamento ou loja acessar o portal. O campo <strong>Unidade</strong> deve ser idêntico ao cadastrado na tabela de aluguéis (ex: <code>103</code>, <code>Loja01</code>).
+          <h3 style="margin-bottom: 8px; color: #2c3e50;">🔗 Gerar Link de Convite para Condômino</h3>
+          <p style="font-size: 13px; color: #666; margin-bottom: 14px;">
+            Preencha o apartamento, o nome do morador e os valores de <strong>Aluguel</strong> e <strong>Condomínio</strong>. O sistema gera um link exclusivo para o próprio morador escolher o e-mail e a senha dele.
           </p>
-          <form onsubmit="cadastrarNovoMorador(event)">
-            <div class="form-group">
-              <label for="novoApt">Unidade / Apartamento / Loja:</label>
-              <input type="text" id="novoApt" placeholder="Ex: 103 ou Loja01" required>
+          <form onsubmit="gerarLinkConviteMorador(event)">
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 115px;">
+                <label for="conviteApt">Apartamento / Unidade:</label>
+                <input type="text" id="conviteApt" placeholder="Ex: 103 ou Loja01" required>
+              </div>
+              <div class="form-group" style="flex: 1.6; min-width: 155px;">
+                <label for="conviteMorador">Nome do Morador Responsável:</label>
+                <input type="text" id="conviteMorador" placeholder="Ex: Stanley" required>
+              </div>
+              <div class="form-group" style="flex: 1.3; min-width: 145px;">
+                <label for="conviteCelular">📱 Celular / WhatsApp:</label>
+                <input type="tel" id="conviteCelular" placeholder="Ex: (32) 99999-8888">
+              </div>
             </div>
-            <div class="form-group">
-              <label for="novoUsuario">Usuário de Login:</label>
-              <input type="text" id="novoUsuario" placeholder="Ex: 103 ou loja01" required>
+
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 135px;">
+                <label for="conviteDataEntrada">📅 Data de Entrada:</label>
+                <input type="date" id="conviteDataEntrada">
+              </div>
+              <div class="form-group" style="flex: 1.5; min-width: 165px;">
+                <label for="conviteInscricaoIptu">🏛️ Nº Inscrição IPTU (opcional):</label>
+                <input type="text" id="conviteInscricaoIptu" placeholder="Ex: 01.02.003.0045.001">
+              </div>
             </div>
-            <div class="form-group">
-              <label for="novaSenha">Senha (mínimo 6 caracteres):</label>
-              <input type="text" id="novaSenha" placeholder="Ex: apt1032026" minlength="6" required>
+
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="conviteAluguel">Valor do Aluguel (R$):</label>
+                <input type="number" step="0.01" id="conviteAluguel" placeholder="Ex: 1500.00" oninput="atualizarSomaConvite()" required>
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="conviteCondominio">Valor do Condomínio (R$):</label>
+                <input type="number" step="0.01" id="conviteCondominio" placeholder="Ex: 500.00" oninput="atualizarSomaConvite()" required>
+              </div>
             </div>
-            <button type="submit" id="btnCriarMorador" class="btn-add" style="width: 100%;">
-              + Criar Acesso do Condômino
+
+            <div class="soma-convite-box">
+              <span>Total Mensal (Aluguel + Condomínio):</span>
+              <strong id="conviteSomaPreview">R$ 0,00</strong>
+            </div>
+
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: normal; margin: 12px 0; cursor: pointer;">
+              <input type="checkbox" id="conviteLancarMesAtual" checked style="width: 16px; height: 16px;">
+              Lançar/atualizar automaticamente esta unidade no mês atual selecionado
+            </label>
+
+            <button type="submit" id="btnGerarConvite" class="btn-add" style="width: 100%; padding: 11px;">
+              🔗 Gerar Link de Cadastro
+            </button>
+          </form>
+
+          <!-- Caixa exibida logo após gerar o link -->
+          <div id="boxLinkGerado" class="link-gerado-box" style="display: none;">
+            <div style="font-size: 13px; font-weight: bold; color: #1e8449; margin-bottom: 6px;">
+              ✅ Link gerado! Envie para o morador cadastrar e-mail e senha:
+            </div>
+            <input type="text" id="inputLinkGerado" readonly style="background: #fff; font-size: 12px; margin-bottom: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="btn-copy" style="flex: 1;" onclick="copiarTextoLink(document.getElementById('inputLinkGerado').value)">
+                📋 Copiar Link
+              </button>
+              <button type="button" class="btn-add" style="flex: 1;" onclick="enviarConviteWhatsApp()">
+                📲 Enviar no WhatsApp
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reajustar Valor de Aluguel e Condomínio -->
+        <div class="upload-card" id="cardReajusteValores">
+          <h3 style="margin-bottom: 8px; color: #2c3e50;">📈 Reajustar Aluguel e Condomínio</h3>
+          <p style="font-size: 13px; color: #666; margin-bottom: 14px;">
+            Atualize o valor base do <strong>Aluguel</strong> e/ou do <strong>Condomínio</strong> por valor fixo (R$) ou percentual (%). Os meses em aberto (não pagos) e os meses futuros serão atualizados automaticamente.
+          </p>
+
+          <form onsubmit="aplicarReajusteAluguelCondominio(event)">
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1.5; min-width: 180px;">
+                <label for="reajusteUnidadeSelect">Unidade / Morador:</label>
+                <select id="reajusteUnidadeSelect" onchange="aoMudarUnidadeReajuste()" required></select>
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 150px;">
+                <label for="reajusteModoSelect">Tipo de Reajuste:</label>
+                <select id="reajusteModoSelect" onchange="aoMudarModoReajuste()">
+                  <option value="valor">Novo Valor Fixo (R$)</option>
+                  <option value="percentual">Percentual (%)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Campos para Novo Valor Fixo (R$) -->
+            <div id="reajusteBlocoValor" style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="reajusteNovoAluguel">Novo Aluguel (R$):</label>
+                <input type="number" step="0.01" id="reajusteNovoAluguel" placeholder="Ex: 1650.00" oninput="atualizarPreviewReajuste()">
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="reajusteNovoCondominio">Novo Condomínio (R$):</label>
+                <input type="number" step="0.01" id="reajusteNovoCondominio" placeholder="Ex: 550.00" oninput="atualizarPreviewReajuste()">
+              </div>
+            </div>
+
+            <!-- Campos para Reajuste Percentual (%) -->
+            <div id="reajusteBlocoPercentual" style="display: none; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="reajustePercAluguel">Reajuste Aluguel (%):</label>
+                <input type="number" step="0.01" id="reajustePercAluguel" placeholder="Ex: 5.5" oninput="atualizarPreviewReajuste()">
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 130px;">
+                <label for="reajustePercCondominio">Reajuste Condomínio (%):</label>
+                <input type="number" step="0.01" id="reajustePercCondominio" placeholder="Ex: 4.0" oninput="atualizarPreviewReajuste()">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="reajusteMesSelect">Aplicar nos lançamentos em aberto a partir de:</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="reajusteMesSelect" style="flex: 1.4;">
+                  <option value="0">Janeiro</option>
+                  <option value="1">Fevereiro</option>
+                  <option value="2">Março</option>
+                  <option value="3">Abril</option>
+                  <option value="4">Maio</option>
+                  <option value="5">Junho</option>
+                  <option value="6">Julho</option>
+                  <option value="7">Agosto</option>
+                  <option value="8">Setembro</option>
+                  <option value="9">Outubro</option>
+                  <option value="10">Novembro</option>
+                  <option value="11">Dezembro</option>
+                </select>
+                <select id="reajusteAnoSelect" style="flex: 1;">
+                  <option value="2024">2024</option>
+                  <option value="2025">2025</option>
+                  <option value="2026">2026</option>
+                  <option value="2027">2027</option>
+                  <option value="2028">2028</option>
+                  <option value="2029">2029</option>
+                  <option value="2030">2030</option>
+                  <option value="2031">2031</option>
+                  <option value="2032">2032</option>
+                  <option value="2033">2033</option>
+                  <option value="2034">2034</option>
+                  <option value="2035">2035</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="reajustePreviewBox" class="soma-convite-box" style="flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 12px;">
+              <span style="font-size: 12px; color: #555;">Selecione uma unidade para visualizar o antes e depois.</span>
+            </div>
+
+            <button type="submit" id="btnAplicarReajuste" class="btn-add" style="width: 100%; padding: 11px;">
+              💾 Salvar Reajuste de Valores
             </button>
           </form>
         </div>
+      </div>
 
-        <!-- Migração / Backup JSON -->
-        <div class="upload-card">
-          <h3 style="margin-bottom: 10px; color: #2c3e50;">📦 Importar Histórico / Backup JSON</h3>
-          <p style="font-size: 13px; color: #666; margin-bottom: 15px;">
-            Tem o arquivo <code>dados.json</code> antigo? Importe-o aqui para enviar todos os meses, unidades, gastos e contas para o banco na nuvem de uma só vez.
-          </p>
-          <div class="form-group">
+      <!-- Migração / Backup JSON -->
+      <div class="upload-card" style="margin-top: 20px;">
+        <h3 style="margin-bottom: 8px; color: #2c3e50;">📦 Importar Histórico / Backup JSON</h3>
+        <p style="font-size: 13px; color: #666; margin-bottom: 14px;">
+          Tem o arquivo <code>dados.json</code> antigo? Importe-o aqui para enviar todos os meses, unidades, gastos e contas para o banco na nuvem de uma só vez.
+        </p>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
+          <div class="form-group" style="flex: 2; min-width: 220px; margin-bottom: 0;">
             <label for="arquivoImportarJson">Selecionar arquivo <code>dados.json</code>:</label>
             <input type="file" id="arquivoImportarJson" accept=".json,application/json">
           </div>
-          <button type="button" class="btn-copy" style="width: 100%; margin-bottom: 15px;" onclick="importarDadosJsonParaSupabase()">
+          <button type="button" class="btn-copy" style="flex: 1; min-width: 200px;" onclick="importarDadosJsonParaSupabase()">
             ⬆️ Importar dados.json para Nuvem
           </button>
-          <hr style="border: 0; border-top: 1px solid #ddd; margin: 15px 0;">
-          <button type="button" class="btn-recibo" style="width: 100%;" onclick="exportarBackupJson()">
+          <button type="button" class="btn-recibo" style="flex: 1; min-width: 200px;" onclick="exportarBackupJson()">
             ⬇️ Baixar Backup Completo (.json)
           </button>
         </div>
       </div>
 
-      <h3 style="margin: 25px 0 10px 0; color: #2c3e50;">📋 Usuários Cadastrados no Sistema</h3>
+      <h3 style="margin: 25px 0 10px 0; color: #2c3e50;">📨 Links de Convite Gerados</h3>
       <table>
         <thead>
           <tr>
-            <th>Usuário de Login</th>
-            <th>Unidade Vinculada</th>
+            <th>Unidade</th>
+            <th>Morador</th>
+            <th>Celular / WhatsApp</th>
+            <th>Aluguel + Condomínio = Total</th>
+            <th>Status do Link</th>
+            <th style="width: 245px;">Ações</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaCorpoConvites"></tbody>
+      </table>
+
+      <h3 style="margin: 25px 0 10px 0; color: #2c3e50;">📋 Usuários Ativos no Sistema (Moradores e Dados do Imóvel)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>E-mail de Login</th>
+            <th>Unidade</th>
+            <th>Morador</th>
+            <th>Aluguel + Condomínio</th>
+            <th style="width: 135px;">📅 Data Entrada</th>
+            <th style="width: 165px;">🏛️ Inscrição IPTU</th>
+            <th style="width: 185px;">📱 Celular / WhatsApp</th>
             <th>Perfil</th>
-            <th style="width: 120px;">Ações</th>
+            <th style="width: 215px;">Ações</th>
           </tr>
         </thead>
         <tbody id="tabelaCorpoPerfis"></tbody>
+      </table>
+    </div>
+
+    <!-- ABA 8: CONTRATOS POR APARTAMENTO E REGIMENTO INTERNO -->
+    <div id="abaDocumentos" class="tab-content no-print">
+      <div class="admin-grid-2">
+        <!-- Card 1: Regimento Interno do Condomínio -->
+        <div class="upload-card">
+          <h3 style="margin-bottom: 8px; color: #2c3e50;">📜 Regimento Interno do Condomínio</h3>
+          <p style="font-size: 13px; color: #666; margin-bottom: 14px;">
+            Este arquivo ficará visível para <strong>todos os inquilinos</strong> cadastrados no portal. Ao enviar um novo arquivo, o anterior é substituído automaticamente.
+          </p>
+          <form onsubmit="salvarRegimentoInterno(event)">
+            <div class="form-group">
+              <label for="arquivoRegimentoInput">Selecionar PDF ou Imagem (máx. 10 MB):</label>
+              <input type="file" id="arquivoRegimentoInput" accept="application/pdf,image/*" required>
+            </div>
+            <button type="submit" id="btnSalvarRegimento" class="btn-add" style="width: 100%; padding: 11px;">
+              📤 Anexar / Atualizar Regimento Interno
+            </button>
+          </form>
+
+          <div id="adminStatusRegimento" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid #ecf0f1; font-size: 13px;"></div>
+        </div>
+
+        <!-- Card 2: Contrato Individual por Apartamento -->
+        <div class="upload-card">
+          <h3 style="margin-bottom: 8px; color: #2c3e50;">📄 Anexar Contrato de Apartamento</h3>
+          <p style="font-size: 13px; color: #666; margin-bottom: 14px;">
+            Selecione o apartamento e envie o contrato em PDF. <strong>Somente o inquilino daquele apartamento</strong> e você terão acesso a este arquivo.
+          </p>
+          <form onsubmit="salvarContratoUnidade(event)">
+            <div class="form-group">
+              <label for="contratoAptSelect">Apartamento / Unidade:</label>
+              <select id="contratoAptSelect" required></select>
+            </div>
+            <div class="form-group">
+              <label for="contratoTituloInput">Descrição / Observação (opcional):</label>
+              <input type="text" id="contratoTituloInput" placeholder="Ex: Contrato vigente 2026/2027">
+            </div>
+            <div class="form-group">
+              <label for="arquivoContratoInput">Arquivo do Contrato (PDF ou Imagem, máx. 10 MB):</label>
+              <input type="file" id="arquivoContratoInput" accept="application/pdf,image/*" required>
+            </div>
+            <button type="submit" id="btnSalvarContrato" class="btn-add" style="width: 100%; padding: 11px;">
+              📤 Salvar Contrato da Unidade
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <h3 style="margin: 25px 0 10px 0; color: #2c3e50;">📋 Contratos Anexados por Unidade</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 140px;">Unidade</th>
+            <th>Morador Vinculado</th>
+            <th>Descrição</th>
+            <th style="width: 140px;">Atualizado em</th>
+            <th style="width: 210px;">Ações</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaCorpoContratos"></tbody>
       </table>
     </div>
 
@@ -468,9 +1082,7 @@
           <button class="btn-danger" style="padding: 7px 12px; font-size: 12px;" onclick="fecharModalComprovante()">✖ Fechar</button>
         </div>
       </div>
-      <div id="modalCorpoComprovante" class="modal-body">
-        <!-- Imagem ou Iframe PDF inserido dinamicamente -->
-      </div>
+      <div id="modalCorpoComprovante" class="modal-body"></div>
     </div>
   </div>
 

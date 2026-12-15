@@ -5,6 +5,6 @@
 // =====================================================================
 
 const SUPABASE_CONFIG = {
-  url: 'https://nxnvdboxmbuzgkrgwhfc.supabase.co/rest/v1/',       // Ex: 'https://abcdefghijklm.supabase.co'
+  url: 'https://nxnvdboxmbuzgkrgwhfc.supabase.co',       // Ex: 'https://abcdefghijklm.supabase.co'
   anonKey: 'sb_publishable_-JxN2szNxrtZz9UgS3sn6w_Xwsllrc7'      // Ex: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
 };

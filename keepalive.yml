@@ -11,5 +11,5 @@ jobs:
       - name: Consultar API do Supabase
         run: |
           curl -s -o /dev/null -w "%{http_code}" \
-            "https://COLE_AQUI_SUA_PROJECT_URL/rest/v1/config_mensal?select=chave_mes&limit=1" \
-            -H "apikey: COLE_AQUI_SUA_ANON_KEY"
+            "https://nxnvdboxmbuzgkrgwhfc.supabase.co/rest/v1/config_mensal?select=chave_mes&limit=1" \
+            -H "apikey: sb_publishable_-JxN2szNxrtZz9UgS3sn6w_Xwsllrc7"
