@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sistema de Controle de Aluguel e Condomínio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232c3e50'/%3E%3Crect x='14' y='12' width='24' height='42' rx='2' fill='%233498db'/%3E%3Crect x='38' y='24' width='14' height='30' rx='2' fill='%2327ae60'/%3E%3Crect x='19' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='42' y='30' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='42' y='39' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='23' y='45' width='6' height='9' rx='1' fill='%23ecf0f1'/%3E%3C/svg%3E">
   
   <link rel="stylesheet" href="style.css">
 
@@ -280,9 +281,12 @@
             </div>
             <div id="moradorBoxComprovante1" class="form-group">
               <label for="moradorArquivo1">🧾 Comprovante Pix (Imagem ou PDF):</label>
-              <input type="file" id="moradorArquivo1" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 1)">
-              <div style="font-size: 11px; color: #7f8c8d; margin-top: 4px;">
-                Limite: PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente para &lt; 2 MB).
+              <div class="dropzone-area" data-input-id="moradorArquivo1">
+                <input type="file" id="moradorArquivo1" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 1)" style="display: none;">
+                <div class="dropzone-icon">📥</div>
+                <div class="dropzone-title">Arraste o comprovante até aqui ou <span>clique para escolher</span></div>
+                <div class="dropzone-hint">PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente para &lt; 2 MB)</div>
+                <div class="dropzone-file-badge" id="dropzoneInfo_moradorArquivo1"></div>
               </div>
               <div id="moradorStatusArquivo1" class="preview-anexo"></div>
               <div id="moradorPreview1" class="preview-anexo"></div>
@@ -307,9 +311,12 @@
             </div>
             <div id="moradorBoxComprovante2" class="form-group" style="display: none;">
               <label for="moradorArquivo2">🧾 2º Comprovante Pix (Imagem ou PDF):</label>
-              <input type="file" id="moradorArquivo2" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 2)">
-              <div style="font-size: 11px; color: #7f8c8d; margin-top: 4px;">
-                Limite: PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente).
+              <div class="dropzone-area" data-input-id="moradorArquivo2">
+                <input type="file" id="moradorArquivo2" accept="image/*,application/pdf" onchange="validarArquivoComprovante(this, 2)" style="display: none;">
+                <div class="dropzone-icon">📥</div>
+                <div class="dropzone-title">Arraste o 2º comprovante até aqui ou <span>clique para escolher</span></div>
+                <div class="dropzone-hint">PDF até <strong>2 MB</strong> ou Imagem até <strong>15 MB</strong> (otimizada automaticamente)</div>
+                <div class="dropzone-file-badge" id="dropzoneInfo_moradorArquivo2"></div>
               </div>
               <div id="moradorStatusArquivo2" class="preview-anexo"></div>
               <div id="moradorPreview2" class="preview-anexo"></div>
@@ -956,9 +963,13 @@
           Tem o arquivo <code>dados.json</code> antigo? Importe-o aqui para enviar todos os meses, unidades, gastos e contas para o banco na nuvem de uma só vez.
         </p>
         <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;">
-          <div class="form-group" style="flex: 2; min-width: 220px; margin-bottom: 0;">
+          <div class="form-group" style="flex: 2; min-width: 240px; margin-bottom: 0;">
             <label for="arquivoImportarJson">Selecionar arquivo <code>dados.json</code>:</label>
-            <input type="file" id="arquivoImportarJson" accept=".json,application/json">
+            <div class="dropzone-area" data-input-id="arquivoImportarJson" style="padding: 12px;">
+              <input type="file" id="arquivoImportarJson" accept=".json,application/json" style="display: none;">
+              <div class="dropzone-title">📥 Arraste o <code>dados.json</code> aqui ou <span>clique para selecionar</span></div>
+              <div class="dropzone-file-badge" id="dropzoneInfo_arquivoImportarJson"></div>
+            </div>
           </div>
           <button type="button" class="btn-copy" style="flex: 1; min-width: 200px;" onclick="importarDadosJsonParaSupabase()">
             ⬆️ Importar dados.json para Nuvem
@@ -1014,8 +1025,14 @@
           </p>
           <form onsubmit="salvarRegimentoInterno(event)">
             <div class="form-group">
-              <label for="arquivoRegimentoInput">Selecionar PDF ou Imagem (máx. 10 MB):</label>
-              <input type="file" id="arquivoRegimentoInput" accept="application/pdf,image/*" required>
+              <label for="arquivoRegimentoInput">Regimento Interno (PDF ou Imagem, máx. 10 MB):</label>
+              <div class="dropzone-area" data-input-id="arquivoRegimentoInput">
+                <input type="file" id="arquivoRegimentoInput" accept="application/pdf,image/*" style="display: none;">
+                <div class="dropzone-icon">📜</div>
+                <div class="dropzone-title">Arraste o Regimento Interno aqui ou <span>clique para selecionar</span></div>
+                <div class="dropzone-hint">Formato PDF ou Imagem (máx. 10 MB)</div>
+                <div class="dropzone-file-badge" id="dropzoneInfo_arquivoRegimentoInput"></div>
+              </div>
             </div>
             <button type="submit" id="btnSalvarRegimento" class="btn-add" style="width: 100%; padding: 11px;">
               📤 Anexar / Atualizar Regimento Interno
@@ -1042,7 +1059,13 @@
             </div>
             <div class="form-group">
               <label for="arquivoContratoInput">Arquivo do Contrato (PDF ou Imagem, máx. 10 MB):</label>
-              <input type="file" id="arquivoContratoInput" accept="application/pdf,image/*" required>
+              <div class="dropzone-area" data-input-id="arquivoContratoInput">
+                <input type="file" id="arquivoContratoInput" accept="application/pdf,image/*" style="display: none;">
+                <div class="dropzone-icon">📄</div>
+                <div class="dropzone-title">Arraste o Contrato aqui ou <span>clique para selecionar</span></div>
+                <div class="dropzone-hint">Formato PDF ou Imagem (máx. 10 MB)</div>
+                <div class="dropzone-file-badge" id="dropzoneInfo_arquivoContratoInput"></div>
+              </div>
             </div>
             <button type="submit" id="btnSalvarContrato" class="btn-add" style="width: 100%; padding: 11px;">
               📤 Salvar Contrato da Unidade
@@ -1075,16 +1098,19 @@
     <div class="modal-box">
       <div class="modal-header">
         <h3 id="modalTituloComprovante" style="margin: 0; font-size: 17px;">Comprovante Pix</h3>
-        <div style="display: flex; gap: 8px; align-items: center;">
-          <a id="modalLinkNovaAba" href="#" target="_blank" class="btn-copy" style="text-decoration: none; padding: 7px 12px; font-size: 12px;">
-            ↗️ Abrir em Nova Aba
+        <div class="modal-actions">
+          <a id="modalLinkNovaAba" href="#" target="_blank" rel="noopener noreferrer" class="btn-copy" style="text-decoration: none; padding: 7px 12px; font-size: 12px;">
+            ↗️ Nova Aba
           </a>
-          <button class="btn-danger" style="padding: 7px 12px; font-size: 12px;" onclick="fecharModalComprovante()">✖ Fechar</button>
+          <button type="button" class="btn-danger" style="padding: 7px 12px; font-size: 12px;" onclick="fecharModalComprovante()">✖ Fechar</button>
         </div>
       </div>
       <div id="modalCorpoComprovante" class="modal-body"></div>
     </div>
   </div>
+
+  <!-- CONTAINER DE NOTIFICAÇÕES TOAST -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="config.js"></script>
   <script src="script.js"></script>

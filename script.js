@@ -3,6 +3,9 @@ const nomesMeses = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
 ];
 
+const ADMIN_PADRAO_NOME = "Otavio Pereira Tristão";
+const ADMIN_PADRAO_CPF = "098.999.226-84";
+
 const PIX_PADRAO_CHAVE = "32999301068";
 const PIX_PADRAO_BENEFICIARIO = "Rosemeire Correa Elizeu Dutra";
 const WHATSAPP_DINHEIRO_NOME = "Otavio";
@@ -24,6 +27,11 @@ let listaOcorrenciasCache = [];
 let listaPerfisCache = [];
 let ultimoConviteGerado = null;
 let ultimaOcorrenciaRegistrada = null;
+let configReciboAtual = {
+  locador: ADMIN_PADRAO_NOME,
+  cpf: ADMIN_PADRAO_CPF,
+  beneficiarioPix: PIX_PADRAO_BENEFICIARIO
+};
 
 // =====================================================================
 // UTILITÁRIOS GERAIS
@@ -119,6 +127,192 @@ function setStatusSync(estado, texto) {
   if (!badge) return;
   badge.className = 'sync-badge ' + estado;
   badge.textContent = texto;
+}
+
+// =====================================================================
+// SISTEMA DE NOTIFICAÇÕES TOAST E ÁREA DE ARRASTAR ARQUIVOS (DROPZONE)
+// =====================================================================
+
+function mostrarToast(mensagem, tipo = 'auto', duracao = 4200) {
+  const texto = String(mensagem || '').trim();
+  if (!texto) return;
+
+  let tipoFinal = tipo;
+  if (tipoFinal === 'auto') {
+    const low = texto.toLowerCase();
+    if (texto.startsWith('✅') || low.includes('sucesso') || low.includes('copiad') || low.includes('salvo')) {
+      tipoFinal = 'success';
+    } else if (texto.startsWith('❌') || low.startsWith('erro') || low.includes('inválid') || low.includes('muito grande') || low.includes('não encontrado')) {
+      tipoFinal = 'error';
+    } else if (texto.startsWith('⚠️') || low.startsWith('por favor') || low.startsWith('selecione') || low.startsWith('informe') || low.startsWith('como você') || low.startsWith('não há') || low.startsWith('você já') || low.includes('restritas') || low.includes('recusado') || low.includes('vazio')) {
+      tipoFinal = 'warning';
+    } else {
+      tipoFinal = 'info';
+    }
+  }
+
+  const icones = {
+    success: '✅',
+    error: '❌',
+    warning: '⚠️',
+    info: 'ℹ️'
+  };
+
+  // Remove emoji duplicado no início caso o toast já exiba o ícone da categoria
+  const textoLimpo = texto.replace(/^(✅|❌|⚠️|ℹ️|📋)\s*/u, '');
+
+  let container = document.getElementById('toastContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toastContainer';
+    container.className = 'toast-container';
+    document.body.appendChild(container);
+  }
+
+  const toast = document.createElement('div');
+  toast.className = `toast-item toast-${tipoFinal}`;
+
+  const iconSpan = document.createElement('span');
+  iconSpan.className = 'toast-icon';
+  iconSpan.textContent = icones[tipoFinal] || icones.info;
+
+  const msgSpan = document.createElement('span');
+  msgSpan.className = 'toast-msg';
+  msgSpan.textContent = textoLimpo;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close';
+  closeBtn.setAttribute('aria-label', 'Fechar notificação');
+  closeBtn.textContent = '×';
+
+  const removerToast = () => {
+    if (toast.classList.contains('toast-hiding')) return;
+    toast.classList.add('toast-hiding');
+    setTimeout(() => {
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    }, 240);
+  };
+
+  closeBtn.addEventListener('click', removerToast);
+
+  toast.appendChild(iconSpan);
+  toast.appendChild(msgSpan);
+  toast.appendChild(closeBtn);
+  container.appendChild(toast);
+
+  const tempoReal = tipoFinal === 'error' ? Math.max(duracao, 5500) : duracao;
+  setTimeout(removerToast, tempoReal);
+}
+
+function arquivoAceitoPeloInput(file, acceptStr) {
+  if (!acceptStr || !file) return true;
+  const regras = acceptStr.split(',').map(r => r.trim().toLowerCase()).filter(Boolean);
+  if (regras.length === 0) return true;
+
+  const nome = (file.name || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase();
+
+  return regras.some(regra => {
+    if (regra.startsWith('.')) {
+      return nome.endsWith(regra);
+    }
+    if (regra.endsWith('/*')) {
+      const prefixo = regra.slice(0, -1);
+      return mime.startsWith(prefixo);
+    }
+    return mime === regra;
+  });
+}
+
+function atualizarVisualDropzone(inputEl) {
+  if (!inputEl || !inputEl.id) return;
+  const zone = document.querySelector(`.dropzone-area[data-input-id="${inputEl.id}"]`);
+  const badge = document.getElementById(`dropzoneInfo_${inputEl.id}`);
+  if (!zone || !badge) return;
+
+  const file = inputEl.files && inputEl.files[0];
+  if (file) {
+    zone.classList.add('has-file');
+    badge.textContent = `📎 ${file.name} (${formatarTamanhoArquivo(file.size)})`;
+  } else {
+    zone.classList.remove('has-file');
+    badge.textContent = '';
+  }
+}
+
+function limparDropzone(inputId) {
+  const input = document.getElementById(inputId);
+  if (input) {
+    input.value = '';
+    atualizarVisualDropzone(input);
+  }
+}
+
+function inicializarDropzones() {
+  document.querySelectorAll('.dropzone-area').forEach(zone => {
+    if (zone.dataset.dzBound === '1') return;
+    zone.dataset.dzBound = '1';
+
+    const inputId = zone.getAttribute('data-input-id');
+    const input = document.getElementById(inputId);
+    if (!input) return;
+
+    zone.addEventListener('click', (e) => {
+      if (e.target === input) return;
+      input.click();
+    });
+
+    input.addEventListener('change', () => {
+      atualizarVisualDropzone(input);
+    });
+
+    zone.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.add('drag-over');
+    });
+
+    zone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.add('drag-over');
+    });
+
+    zone.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!zone.contains(e.relatedTarget)) {
+        zone.classList.remove('drag-over');
+      }
+    });
+
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zone.classList.remove('drag-over');
+
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+
+      const file = files[0];
+      if (!arquivoAceitoPeloInput(file, input.getAttribute('accept'))) {
+        mostrarToast(`Formato de arquivo não aceito neste campo (${file.name}).`, 'error');
+        return;
+      }
+
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+      } catch (err) {
+        console.warn('DataTransfer fallback:', err);
+      }
+
+      atualizarVisualDropzone(input);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  });
 }
 
 // =====================================================================
@@ -286,7 +480,7 @@ async function concluirCadastroConvite(event) {
     window.history.replaceState({}, document.title, window.location.pathname);
     tokenConviteAtual = null;
 
-    alert('✅ Cadastro concluído com sucesso! Bem-vindo ao Portal do Condômino.');
+    mostrarToast('✅ Cadastro concluído com sucesso! Bem-vindo ao Portal do Condômino.');
     await carregarPerfilERedirecionar(data.user);
   } catch (err) {
     erroBox.textContent = err.message;
@@ -698,6 +892,11 @@ async function carregarDadosMorador() {
   const chavePix = cfgMes.chave_pix || cfgGlobal.chave_pix || PIX_PADRAO_CHAVE;
   const beneficiarioPix = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || PIX_PADRAO_BENEFICIARIO;
   const cpfDono = cfgGlobal.cpf_dono || cfgMes.cpf_dono || '';
+  configReciboAtual = {
+    locador: ADMIN_PADRAO_NOME,
+    cpf: ADMIN_PADRAO_CPF,
+    beneficiarioPix: beneficiarioPix
+  };
 
   const inputChave = document.getElementById('moradorChavePixInput');
   const txtBenef = document.getElementById('moradorBeneficiarioPix');
@@ -778,8 +977,8 @@ async function carregarDadosMorador() {
   document.getElementById('moradorValor1').value = u.valor1 || valTotal || '';
   document.getElementById('moradorValor2').value = u.valor2 || '';
   document.getElementById('moradorDataInput').value = u.data_pagto || new Date().toISOString().split('T')[0];
-  document.getElementById('moradorArquivo1').value = '';
-  document.getElementById('moradorArquivo2').value = '';
+  limparDropzone('moradorArquivo1');
+  limparDropzone('moradorArquivo2');
   const stArq1 = document.getElementById('moradorStatusArquivo1');
   const stArq2 = document.getElementById('moradorStatusArquivo2');
   if (stArq1) stArq1.innerHTML = '';
@@ -932,16 +1131,16 @@ function copiarChavePix() {
   const chave = input?.value || PIX_PADRAO_CHAVE;
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(chave).then(() => {
-      alert('Chave Pix copiada: ' + chave);
+      mostrarToast('Chave Pix copiada: ' + chave);
     }).catch(() => {
       input.select();
       document.execCommand('copy');
-      alert('Chave Pix copiada: ' + chave);
+      mostrarToast('Chave Pix copiada: ' + chave);
     });
   } else {
     input.select();
     document.execCommand('copy');
-    alert('Chave Pix copiada: ' + chave);
+    mostrarToast('Chave Pix copiada: ' + chave);
   }
 }
 
@@ -996,10 +1195,11 @@ function validarArquivoComprovante(inputEl, numParte) {
   const resultado = checarLimitesArquivo(file);
   if (!resultado.valido) {
     inputEl.value = '';
+    atualizarVisualDropzone(inputEl);
     if (statusEl) {
       statusEl.innerHTML = `<span style="color:#c0392b; font-weight:bold;">❌ ${escapeHtml(resultado.mensagem)}</span>`;
     }
-    alert(resultado.mensagem);
+    mostrarToast(resultado.mensagem);
     return false;
   }
 
@@ -1071,34 +1271,34 @@ async function enviarComprovantesMorador() {
   const dataPagto = document.getElementById('moradorDataInput').value;
 
   if (valor1 <= 0) {
-    alert('Por favor, informe o valor pago na Parte 1.');
+    mostrarToast('Por favor, informe o valor pago na Parte 1.');
     return;
   }
 
   if (modo2 && valor2 <= 0) {
-    alert('Por favor, informe o valor da 2ª Parte ou selecione "Nenhuma" na forma de pagamento.');
+    mostrarToast('Por favor, informe o valor da 2ª Parte ou selecione "Nenhuma" na forma de pagamento.');
     return;
   }
 
   if (!dataPagto) {
-    alert('Por favor, informe a data do pagamento.');
+    mostrarToast('Por favor, informe a data do pagamento.');
     return;
   }
 
   if (modo1 === 'Pix' && !arquivo1 && !dadosUnidadeMoradorAtual.comprovante_url1) {
-    alert('Como você selecionou Pix na Parte 1, por favor anexe o arquivo do comprovante antes de enviar.');
+    mostrarToast('Como você selecionou Pix na Parte 1, por favor anexe o arquivo do comprovante antes de enviar.');
     return;
   }
 
   if (modo2 === 'Pix' && valor2 > 0 && !arquivo2 && !dadosUnidadeMoradorAtual.comprovante_url2) {
-    alert('Como você selecionou Pix na 2ª Parte, por favor anexe o 2º comprovante antes de enviar.');
+    mostrarToast('Como você selecionou Pix na 2ª Parte, por favor anexe o 2º comprovante antes de enviar.');
     return;
   }
 
   if (modo1 === 'Pix' && arquivo1) {
     const check1 = checarLimitesArquivo(arquivo1);
     if (!check1.valido) {
-      alert('Comprovante 1: ' + check1.mensagem);
+      mostrarToast('Comprovante 1: ' + check1.mensagem);
       return;
     }
   }
@@ -1106,7 +1306,7 @@ async function enviarComprovantesMorador() {
   if (modo2 === 'Pix' && arquivo2) {
     const check2 = checarLimitesArquivo(arquivo2);
     if (!check2.valido) {
-      alert('Comprovante 2: ' + check2.mensagem);
+      mostrarToast('Comprovante 2: ' + check2.mensagem);
       return;
     }
   }
@@ -1198,10 +1398,10 @@ async function enviarComprovantesMorador() {
     const msgSucesso = (modo1 === 'Pix' || modo2 === 'Pix')
       ? '✅ Comprovante Pix enviado com sucesso! A administração irá conferir e liberar o seu recibo.'
       : `✅ Pagamento via ${modo1} informado com sucesso! A administração irá conferir e liberar o seu recibo.`;
-    alert(msgSucesso);
+    mostrarToast(msgSucesso);
     await carregarDadosMorador();
   } catch (err) {
-    alert('Erro ao enviar informações de pagamento: ' + err.message);
+    mostrarToast('Erro ao enviar informações de pagamento: ' + err.message);
   } finally {
     btn.disabled = false;
     atualizarVisibilidadePixMorador();
@@ -1219,7 +1419,18 @@ function gerarReciboMorador() {
 
   abrirJanelaRecibo(
     u.apt, u.morador, total, u.data_pagto, nomesMeses[mesIndex], ano,
-    parseFloat(u.valor_aluguel) || 0, parseFloat(u.valor_condominio) || 0, parseFloat(u.valor_multa) || 0
+    parseFloat(u.valor_aluguel) || 0, parseFloat(u.valor_condominio) || 0, parseFloat(u.valor_multa) || 0,
+    {
+      modo1: u.modo1 || '',
+      valor1: v1,
+      modo2: u.modo2 || '',
+      valor2: v2,
+      locador: ADMIN_PADRAO_NOME,
+      cpfLocador: ADMIN_PADRAO_CPF,
+      beneficiarioPix: configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO,
+      atualizadoEm: u.atualizado_em || '',
+      idRegistro: u.id || ''
+    }
   );
 }
 
@@ -1229,7 +1440,7 @@ function gerarReciboMorador() {
 
 async function visualizarArquivoStorage(caminhoStorage, titulo, bucket = 'comprovantes') {
   if (!caminhoStorage) {
-    alert('Nenhum arquivo anexado.');
+    mostrarToast('Nenhum arquivo anexado.');
     return;
   }
 
@@ -1240,6 +1451,7 @@ async function visualizarArquivoStorage(caminhoStorage, titulo, bucket = 'compro
 
   tituloEl.textContent = titulo || 'Visualizar Documento';
   corpoEl.innerHTML = '<p style="color:#fff; padding: 30px;">🔄 Carregando arquivo seguro...</p>';
+  document.body.style.overflow = 'hidden';
   modal.style.display = 'flex';
 
   const { data, error } = await supabaseClient.storage
@@ -1265,6 +1477,7 @@ async function visualizarArquivoStorage(caminhoStorage, titulo, bucket = 'compro
 function fecharModalComprovante() {
   document.getElementById('modalComprovante').style.display = 'none';
   document.getElementById('modalCorpoComprovante').innerHTML = '';
+  document.body.style.overflow = '';
 }
 
 function fecharModalSeFundo(event) {
@@ -1350,11 +1563,19 @@ async function carregarData() {
     const cfgGlobal = (resConfigs.data || []).find(c => c.chave_mes === 'global') || {};
     const cfgMes = (resConfigs.data || []).find(c => c.chave_mes === chave) || {};
 
+    const benefAtual = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || PIX_PADRAO_BENEFICIARIO;
+    const cpfAtual = cfgGlobal.cpf_dono || cfgMes.cpf_dono || '';
+    configReciboAtual = {
+      locador: ADMIN_PADRAO_NOME,
+      cpf: ADMIN_PADRAO_CPF,
+      beneficiarioPix: benefAtual
+    };
+
     document.getElementById('chavePixGlobal').value = cfgMes.chave_pix || cfgGlobal.chave_pix || PIX_PADRAO_CHAVE;
-    document.getElementById('beneficiarioPixGlobal').value = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || PIX_PADRAO_BENEFICIARIO;
+    document.getElementById('beneficiarioPixGlobal').value = benefAtual;
     const campoCpfDono = document.getElementById('cpfDonoGlobal');
     if (campoCpfDono) {
-      campoCpfDono.value = formatarCpfBR(cfgGlobal.cpf_dono || cfgMes.cpf_dono || '');
+      campoCpfDono.value = formatarCpfBR(cpfAtual);
     }
 
     const unidades = resUnidades.data || [];
@@ -1851,7 +2072,7 @@ async function recusarComprovantePix(indexUnidade) {
       window.open(montarLinkWhatsapp(perfilDest.celular, msgPix), '_blank');
     }
   } else {
-    alert('Comprovante recusado e arquivo apagado do banco de dados. O morador poderá anexar um novo comprovante.');
+    mostrarToast('Comprovante recusado e arquivo apagado do banco de dados. O morador poderá anexar um novo comprovante.');
   }
 }
 
@@ -2270,12 +2491,12 @@ async function salvarNovaOcorrencia(event) {
   const btn = document.getElementById('btnSalvarOcorrencia');
 
   if (!apt) {
-    alert('Selecione um morador cadastrado (que já criou e-mail e senha) ou "Todas as Unidades" para aviso geral.');
+    mostrarToast('Selecione um morador cadastrado (que já criou e-mail e senha) ou "Todas as Unidades" para aviso geral.');
     return;
   }
 
   if (apt === 'TODOS' && isTipoRestritoIndividual(tipo)) {
-    alert('Multa e Advertência são restritas e não podem ser enviadas para Todas as Unidades. Selecione o morador específico.');
+    mostrarToast('Multa e Advertência são restritas e não podem ser enviadas para Todas as Unidades. Selecione o morador específico.');
     return;
   }
 
@@ -2388,9 +2609,9 @@ async function salvarNovaOcorrencia(event) {
       }
     }
 
-    alert(`✅ ${tipo} registrada com sucesso!${avisoSoma}`);
+    mostrarToast(`✅ ${tipo} registrada com sucesso!${avisoSoma}`);
   } catch (err) {
-    alert('Erro ao salvar registro: ' + err.message);
+    mostrarToast('Erro ao salvar registro: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '➕ Registrar e Enviar ao Portal';
@@ -2624,7 +2845,7 @@ async function gerarLinkConviteMorador(event) {
     await carregarConvitesAdmin();
     atualizarSelectUnidadesOcorrencia();
   } catch (err) {
-    alert('Erro ao gerar link de convite: ' + err.message);
+    mostrarToast('Erro ao gerar link de convite: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '🔗 Gerar Link de Cadastro';
@@ -2633,7 +2854,7 @@ async function gerarLinkConviteMorador(event) {
 
 function copiarTextoLink(url) {
   navigator.clipboard.writeText(url).then(() => {
-    alert('📋 Link copiado! Agora é só enviar para o morador cadastrar o e-mail e a senha dele:\n\n' + url);
+    mostrarToast('📋 Link copiado! Agora é só enviar para o morador cadastrar o e-mail e a senha dele:\n\n' + url);
   });
 }
 
@@ -2985,7 +3206,7 @@ async function aplicarReajusteAluguelCondominio(event) {
   const btn = document.getElementById('btnAplicarReajuste');
 
   if (!apt) {
-    alert('Selecione uma unidade para reajustar.');
+    mostrarToast('Selecione uma unidade para reajustar.');
     return;
   }
 
@@ -2998,7 +3219,7 @@ async function aplicarReajusteAluguelCondominio(event) {
     const pAlug = parseFloat(document.getElementById('reajustePercAluguel')?.value) || 0;
     const pCond = parseFloat(document.getElementById('reajustePercCondominio')?.value) || 0;
     if (pAlug === 0 && pCond === 0) {
-      alert('Informe o percentual de reajuste para Aluguel e/ou Condomínio.');
+      mostrarToast('Informe o percentual de reajuste para Aluguel e/ou Condomínio.');
       return;
     }
     mapa.forEach(item => {
@@ -3124,9 +3345,9 @@ A partir de ${formatarChaveMesLegivel(chaveInicio)}?`;
     await carregarConvitesAdmin();
     await carregarData();
 
-    alert('✅ Reajuste aplicado com sucesso! Os valores foram atualizados para o administrador e para o portal do condômino.');
+    mostrarToast('✅ Reajuste aplicado com sucesso! Os valores foram atualizados para o administrador e para o portal do condômino.');
   } catch (err) {
-    alert('Erro ao aplicar reajuste: ' + err.message);
+    mostrarToast('Erro ao aplicar reajuste: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '💾 Salvar Reajuste de Valores';
@@ -3153,7 +3374,7 @@ async function salvarDadosPerfil(id) {
     .eq('id', id);
 
   if (error) {
-    alert('Erro ao salvar dados do morador/imóvel: ' + error.message);
+    mostrarToast('Erro ao salvar dados do morador/imóvel: ' + error.message);
     return;
   }
 
@@ -3173,7 +3394,7 @@ async function salvarDadosPerfil(id) {
       .ilike('apt', perf.apt.trim());
   }
 
-  alert('✅ Dados do morador e do imóvel (Data de Entrada, Inscrição IPTU e Celular) salvos com sucesso!');
+  mostrarToast('✅ Dados do morador e do imóvel (Data de Entrada, Inscrição IPTU e Celular) salvos com sucesso!');
   await carregarListaPerfis();
 }
 
@@ -3181,7 +3402,7 @@ async function removerPerfilMorador(id, usuario) {
   if (!confirm(`Remover o acesso do usuário "${usuario}"?`)) return;
   const { error } = await supabaseClient.from('perfis').delete().eq('id', id);
   if (error) {
-    alert('Erro ao remover: ' + error.message);
+    mostrarToast('Erro ao remover: ' + error.message);
   } else {
     await carregarListaPerfis();
   }
@@ -3191,7 +3412,7 @@ async function importarDadosJsonParaSupabase() {
   const fileInput = document.getElementById('arquivoImportarJson');
   const file = fileInput.files[0];
   if (!file) {
-    alert('Selecione o arquivo dados.json primeiro!');
+    mostrarToast('Selecione o arquivo dados.json primeiro!');
     return;
   }
 
@@ -3201,7 +3422,7 @@ async function importarDadosJsonParaSupabase() {
     const chaves = Object.keys(json);
 
     if (chaves.length === 0) {
-      alert('O arquivo JSON está vazio.');
+      mostrarToast('O arquivo JSON está vazio.');
       return;
     }
 
@@ -3259,10 +3480,10 @@ async function importarDadosJsonParaSupabase() {
 
     }
 
-    alert('✅ Histórico importado com sucesso!');
+    mostrarToast('✅ Histórico importado com sucesso!');
     await carregarData();
   } catch (err) {
-    alert('Erro ao importar JSON: ' + err.message);
+    mostrarToast('Erro ao importar JSON: ' + err.message);
     setStatusSync('sync-err', '⚠️ Erro na importação');
   }
 }
@@ -3429,46 +3650,482 @@ function numeroParaExtenso(valor) {
   return res;
 }
 
-function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, anoSelect, valAluguel = 0, valCond = 0, valMulta = 0) {
+function gerarCodigoAutenticacaoRecibo(semente) {
+  const texto = String(semente || '');
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const parteA = (h1 >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(0, 6);
+  const parteB = (h2 >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(0, 4);
+  return `${parteA}-${parteB}`;
+}
+
+function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, anoSelect, valAluguel = 0, valCond = 0, valMulta = 0, extras = {}) {
   const valorFormatado = formatarMoeda(valorTotal);
   const valorExtenso = numeroParaExtenso(valorTotal);
-  const dataFormatada = dataInput ? formatarDataBR(dataInput) : '____/____/________';
-  const moradorExibicao = morador || '___________________________';
-  const aptExibicao = nomeApt || 'Residencial';
+  const dataFormatada = dataInput ? formatarDataBR(dataInput) : formatarDataBR(new Date().toISOString().split('T')[0]);
+  const moradorExibicao = (morador || '').trim() || 'Condômino / Locatário';
+  const aptExibicao = (nomeApt || '').trim() || 'Unidade Residencial';
 
-  let detalheValores = 'referente ao pagamento do aluguel mensal';
-  if (valAluguel > 0 || valCond > 0 || valMulta > 0) {
-    const itens = [];
-    if (valAluguel > 0 || valCond > 0) {
-      itens.push(`Aluguel: <b>${formatarMoeda(valAluguel)}</b>`);
-      itens.push(`Condomínio: <b>${formatarMoeda(valCond)}</b>`);
-    }
-    if (valMulta > 0) {
-      itens.push(`Multas: <b>${formatarMoeda(valMulta)}</b>`);
-    }
-    detalheValores = `referente ao pagamento mensal (${itens.join(' + ')})`;
+  const locadorNome = (extras.locador || ADMIN_PADRAO_NOME).trim();
+  const cpfLocadorFmt = formatarCpfBR(extras.cpfLocador || ADMIN_PADRAO_CPF);
+  const favPixNome = (extras.beneficiarioPix || configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO).trim();
+
+  // Formas de pagamento detalhadas
+  const partesPagto = [];
+  const m1 = (extras.modo1 || '').trim();
+  const m2 = (extras.modo2 || '').trim();
+  const v1 = parseFloat(extras.valor1) || 0;
+  const v2 = parseFloat(extras.valor2) || 0;
+  const pagouViaPix = (m1 === 'Pix' || m2 === 'Pix');
+  if (m1 && v1 > 0) {
+    partesPagto.push(`${escapeHtml(m1)} (${formatarMoeda(v1)})`);
+  } else if (m1) {
+    partesPagto.push(escapeHtml(m1));
+  }
+  if (m2 && v2 > 0) {
+    partesPagto.push(`${escapeHtml(m2)} (${formatarMoeda(v2)})`);
+  }
+  let formaPagamentoTexto = partesPagto.length > 0 ? partesPagto.join(' + ') : 'Quitado / Confirmado';
+  if (pagouViaPix && favPixNome) {
+    formaPagamentoTexto += `<br><span style="font-size:11px; font-weight:500; color:#475569;">Favorecida Pix: ${escapeHtml(favPixNome)}</span>`;
   }
 
-  const janelaRecibo = window.open('', '_blank', 'width=800,height=600');
-  let htmlRecibo = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Recibo de Aluguel e Condomínio</title>
-    <style>
-      body{font-family:Arial,sans-serif;padding:40px;color:#000}
-      .recibo-box{border:2px solid #000;padding:30px;max-width:700px;margin:0 auto;border-radius:6px}
-      h2{text-align:center;margin-top:0;text-transform:uppercase;letter-spacing:1px;text-decoration:underline}
-      .conteudo{font-size:16px;line-height:1.8;margin-top:25px;text-align:justify}
-      .campo-linha{margin-top:15px;font-weight:bold}
-      .rodape{margin-top:40px;font-style:italic}
-      .assinatura{margin-top:60px;text-align:center}
-      .linha-assinatura{border-top:1px solid #000;width:300px;margin:0 auto 5px auto}
-      @media print{button{display:none}}
-    </style></head><body>
-    <div class="recibo-box"><h2>RECIBO DE ALUGUEL E CONDOMÍNIO</h2><div class="conteudo">
-    Recebi(emos) de <b>${escapeHtml(moradorExibicao)}</b>, inquilino, a quantia de <b>${valorFormatado} (${valorExtenso})</b>, ${detalheValores} do imóvel <b>${escapeHtml(aptExibicao)}</b>.</div>
-    <div class="campo-linha">Data do pagamento: <u>${dataFormatada}</u></div>
-    <div class="campo-linha">Referente ao mês de: <u>${nomeMes} / ${anoSelect}</u></div>
-    <div class="rodape">Declaro que o valor acima foi pago integralmente.</div>
-    <div class="assinatura"><div class="linha-assinatura"></div><span>Assinatura do Locador / Administrador</span></div></div><br>
-    <div style="text-align:center;"><button onclick="window.print()" style="padding:10px 20px;font-size:16px;cursor:pointer;background:#27ae60;color:#fff;border:none;border-radius:4px;">🖨️ Imprimir / Salvar PDF</button></div></body></html>`;
+  // Linhas da tabela de discriminação de valores
+  let linhasTabelaHtml = '';
+  const somaComponentes = (parseFloat(valAluguel) || 0) + (parseFloat(valCond) || 0) + (parseFloat(valMulta) || 0);
+  if (somaComponentes > 0) {
+    if ((parseFloat(valAluguel) || 0) > 0) {
+      linhasTabelaHtml += `<tr><td>Aluguel Mensal (${escapeHtml(nomeMes)}/${escapeHtml(anoSelect)})</td><td class="val-col">${formatarMoeda(valAluguel)}</td></tr>`;
+    }
+    if ((parseFloat(valCond) || 0) > 0) {
+      linhasTabelaHtml += `<tr><td>Taxa de Condomínio (${escapeHtml(nomeMes)}/${escapeHtml(anoSelect)})</td><td class="val-col">${formatarMoeda(valCond)}</td></tr>`;
+    }
+    if ((parseFloat(valMulta) || 0) > 0) {
+      linhasTabelaHtml += `<tr><td>Multas / Encargos</td><td class="val-col">${formatarMoeda(valMulta)}</td></tr>`;
+    }
+    const diferenca = Math.round((valorTotal - somaComponentes) * 100) / 100;
+    if (Math.abs(diferenca) >= 0.01) {
+      linhasTabelaHtml += `<tr><td>${diferenca > 0 ? 'Acréscimos / Ajustes' : 'Desconto Concedido'}</td><td class="val-col">${formatarMoeda(diferenca)}</td></tr>`;
+    }
+  } else {
+    linhasTabelaHtml += `<tr><td>Pagamento de Aluguel e Condomínio (${escapeHtml(nomeMes)}/${escapeHtml(anoSelect)})</td><td class="val-col">${valorFormatado}</td></tr>`;
+  }
+
+  // Código único de autenticação eletrônica e data/hora de validação
+  const sementeHash = `${aptExibicao}|${moradorExibicao}|${nomeMes}|${anoSelect}|${valorTotal.toFixed(2)}|${dataInput || ''}|${locadorNome}`;
+  const hashVerificacao = gerarCodigoAutenticacaoRecibo(sementeHash);
+  const aptLimpoCod = aptExibicao.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() || 'UNID';
+  const numeroRecibo = `REC-${anoSelect}-${aptLimpoCod}-${hashVerificacao}`;
+
+  let dataValidacaoTexto = '';
+  if (extras.atualizadoEm) {
+    const dt = new Date(extras.atualizadoEm);
+    if (!isNaN(dt.getTime())) {
+      dataValidacaoTexto = dt.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+  }
+  if (!dataValidacaoTexto) {
+    dataValidacaoTexto = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  const nomeArquivoPdf = `Recibo_${aptLimpoCod}_${nomeMes}_${anoSelect}.pdf`;
+
+  const janelaRecibo = window.open('', '_blank', 'width=880,height=780');
+  if (!janelaRecibo) {
+    mostrarToast('O navegador bloqueou a janela do recibo. Permita pop-ups para este site e tente novamente.', 'warning');
+    return;
+  }
+
+  const htmlRecibo = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Recibo de Quitação — ${escapeHtml(aptExibicao)} (${escapeHtml(nomeMes)}/${escapeHtml(anoSelect)})</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"><\/script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+      background: #eef2f5;
+      color: #1f2937;
+      padding: 24px 14px 40px 14px;
+    }
+    .toolbar-acoes {
+      max-width: 760px;
+      margin: 0 auto 16px auto;
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    .btn-acao {
+      border: none;
+      border-radius: 6px;
+      padding: 11px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    }
+    .btn-pdf { background: #1e8449; }
+    .btn-pdf:hover { background: #196f3d; }
+    .btn-print { background: #2874a6; }
+    .btn-print:hover { background: #1f618d; }
+    .btn-close { background: #64748b; }
+    .btn-close:hover { background: #475569; }
+
+    .recibo-sheet {
+      max-width: 760px;
+      margin: 0 auto;
+      background: #ffffff;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+    }
+    .recibo-topo {
+      background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+      color: #ffffff;
+      padding: 22px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      border-bottom: 4px solid #27ae60;
+    }
+    .recibo-topo h1 {
+      font-size: 19px;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+    .recibo-sub {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-top: 4px;
+    }
+    .status-selo-topo {
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+      padding: 7px 14px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+
+    .recibo-corpo {
+      padding: 26px 28px;
+    }
+
+    .partes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .parte-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid #334155;
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+    .parte-card.inquilino {
+      border-left-color: #27ae60;
+    }
+    .parte-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .parte-nome {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .parte-detalhe {
+      font-size: 12.5px;
+      color: #475569;
+      margin-top: 3px;
+    }
+
+    .declaracao-box {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 16px 18px;
+      font-size: 14.5px;
+      line-height: 1.7;
+      color: #1e293b;
+      text-align: justify;
+      margin-bottom: 20px;
+    }
+
+    .tabela-valores {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+      font-size: 13.5px;
+    }
+    .tabela-valores th {
+      background: #f1f5f9;
+      color: #334155;
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 2px solid #cbd5e1;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .tabela-valores th.val-col,
+    .tabela-valores td.val-col {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .tabela-valores td {
+      padding: 10px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      color: #1e293b;
+    }
+    .tabela-valores tr.total-row td {
+      background: #ecfdf5;
+      color: #065f46;
+      font-weight: 700;
+      font-size: 15px;
+      border-top: 2px solid #6ee7b7;
+      border-bottom: 2px solid #6ee7b7;
+    }
+
+    .meta-pagto {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 12px 14px;
+      margin-bottom: 22px;
+      font-size: 13px;
+    }
+    .meta-item span {
+      display: block;
+      font-size: 11px;
+      color: #64748b;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    .meta-item strong {
+      color: #0f172a;
+      font-size: 13.5px;
+    }
+
+    .validacao-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
+      align-items: center;
+      border-top: 1px dashed #cbd5e1;
+      padding-top: 20px;
+    }
+    .assinatura-digital-box {
+      text-align: center;
+      padding: 10px 12px;
+    }
+    .assinatura-caligrafica {
+      font-family: 'Great Vibes', 'Brush Script MT', 'Segoe Script', cursive;
+      font-size: 32px;
+      color: #1e3a8a;
+      line-height: 1.1;
+      margin-bottom: 4px;
+      user-select: none;
+    }
+    .linha-assinatura-pronta {
+      border-top: 1px solid #475569;
+      padding-top: 6px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .cargo-assinatura {
+      font-size: 11.5px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+
+    .selo-autenticidade {
+      background: #f0fdf4;
+      border: 1px solid #86efac;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 11.5px;
+      color: #14532d;
+      line-height: 1.45;
+    }
+    .selo-titulo {
+      font-weight: 700;
+      font-size: 12px;
+      color: #15803d;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .codigo-hash {
+      font-family: monospace;
+      background: #ffffff;
+      border: 1px solid #bbf7d0;
+      padding: 3px 7px;
+      border-radius: 4px;
+      font-weight: 700;
+      color: #0f172a;
+      display: inline-block;
+      margin: 4px 0;
+    }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar-acoes { display: none !important; }
+      .recibo-sheet { box-shadow: none; border: 1px solid #94a3b8; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar-acoes">
+    <button type="button" class="btn-acao btn-pdf" id="btnBaixarPdfRecibo" onclick="baixarPdfDireto()">⬇️ Baixar PDF</button>
+    <button type="button" class="btn-acao btn-print" onclick="window.print()">🖨️ Imprimir</button>
+    <button type="button" class="btn-acao btn-close" onclick="window.close()">✖ Fechar</button>
+  </div>
+
+  <div class="recibo-sheet" id="documentoRecibo">
+    <div class="recibo-topo">
+      <div>
+        <h1>Recibo de Quitação</h1>
+        <div class="recibo-sub">Aluguel e Condomínio • Rio Pomba — MG • <strong>${escapeHtml(numeroRecibo)}</strong></div>
+      </div>
+      <div class="status-selo-topo">✅ PAGO / QUITADO</div>
+    </div>
+
+    <div class="recibo-corpo">
+      <div class="partes-grid">
+        <div class="parte-card">
+          <div class="parte-label">Locador / Administração</div>
+          <div class="parte-nome">${escapeHtml(locadorNome)}</div>
+          ${cpfLocadorFmt ? `<div class="parte-detalhe">CPF: <strong>${escapeHtml(cpfLocadorFmt)}</strong></div>` : '<div class="parte-detalhe">Administração do Condomínio</div>'}
+        </div>
+
+        <div class="parte-card inquilino">
+          <div class="parte-label">Locatário(a) / Pagador</div>
+          <div class="parte-nome">${escapeHtml(moradorExibicao)}</div>
+          <div class="parte-detalhe">Imóvel / Unidade: <strong>${escapeHtml(aptExibicao)}</strong></div>
+        </div>
+      </div>
+
+      <div class="declaracao-box">
+        Recebi(emos) de <strong>${escapeHtml(moradorExibicao)}</strong> a importância de <strong>${valorFormatado} (${escapeHtml(valorExtenso)})</strong>, referente à quitação integral das obrigações de aluguel e condomínio da unidade <strong>${escapeHtml(aptExibicao)}</strong>, correspondente ao mês de <strong>${escapeHtml(nomeMes)} / ${escapeHtml(anoSelect)}</strong>, dando-lhe plena e irrevogável quitação pelo valor discriminado abaixo.
+      </div>
+
+      <table class="tabela-valores">
+        <thead>
+          <tr>
+            <th>Discriminação do Lançamento</th>
+            <th class="val-col">Valor</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${linhasTabelaHtml}
+          <tr class="total-row">
+            <td>TOTAL PAGO E QUITADO</td>
+            <td class="val-col">${valorFormatado}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="meta-pagto">
+        <div class="meta-item">
+          <span>Competência</span>
+          <strong>${escapeHtml(nomeMes)} / ${escapeHtml(anoSelect)}</strong>
+        </div>
+        <div class="meta-item">
+          <span>Data do Pagamento</span>
+          <strong>${escapeHtml(dataFormatada)}</strong>
+        </div>
+        <div class="meta-item">
+          <span>Forma de Pagamento</span>
+          <strong>${formaPagamentoTexto}</strong>
+        </div>
+      </div>
+
+      <div class="validacao-grid">
+        <div class="assinatura-digital-box">
+          <div class="assinatura-caligrafica">${escapeHtml(locadorNome)}</div>
+          <div class="linha-assinatura-pronta">${escapeHtml(locadorNome)}</div>
+          ${cpfLocadorFmt ? `<div class="cargo-assinatura">CPF: ${escapeHtml(cpfLocadorFmt)} • Locador / Administração</div>` : '<div class="cargo-assinatura">Locador / Administração do Condomínio</div>'}
+        </div>
+
+        <div class="selo-autenticidade">
+          <div class="selo-titulo">🛡️ DOCUMENTO VALIDADO ELETRONICAMENTE</div>
+          <div>Código de Autenticidade:</div>
+          <div class="codigo-hash">${escapeHtml(numeroRecibo)}</div>
+          <div>Confirmado em: <strong>${escapeHtml(dataValidacaoTexto)}</strong></div>
+          <div style="margin-top: 4px; color: #166534;">
+            Recibo emitido automaticamente pelo Portal do Condomínio após conferência e baixa do pagamento pela administração, dispensando assinatura física.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function baixarPdfDireto() {
+      var btn = document.getElementById('btnBaixarPdfRecibo');
+      var el = document.getElementById('documentoRecibo');
+      if (typeof html2pdf === 'undefined') {
+        window.print();
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '⏳ Gerando PDF...';
+      html2pdf().set({
+        margin: [10, 10, 10, 10],
+        filename: '${nomeArquivoPdf}',
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      }).from(el).save().then(function() {
+        btn.disabled = false;
+        btn.textContent = '⬇️ Baixar PDF';
+      }).catch(function() {
+        btn.disabled = false;
+        btn.textContent = '⬇️ Baixar PDF';
+        window.print();
+      });
+    }
+  <\/script>
+</body>
+</html>`;
 
   janelaRecibo.document.write(htmlRecibo);
   janelaRecibo.document.close();
@@ -3484,7 +4141,9 @@ function gerarReciboLinha(btn) {
   const valCond = parseFloat(tr.querySelector('.valor-condominio')?.value) || 0;
   const valMulta = parseFloat(tr.querySelector('.valor-multa')?.value) || 0;
   const v1 = parseFloat(tr.querySelector('.valor-1').value) || 0;
+  const m1 = tr.querySelector('.modo-1')?.value || '';
   const v2 = parseFloat(tr.querySelector('.valor-2').value) || 0;
+  const m2 = tr.querySelector('.modo-2')?.value || '';
   const vTotal = parseFloat(tr.querySelector('.valor-total').value) || 0;
   const valorTotalParaRecibo = (v1 + v2) > 0 ? (v1 + v2) : vTotal;
 
@@ -3492,7 +4151,21 @@ function gerarReciboLinha(btn) {
   const mesIndex = document.getElementById('mesSelect').value;
   const anoSelect = document.getElementById('anoSelect').value;
 
-  abrirJanelaRecibo(nomeApt, morador, valorTotalParaRecibo, dataInput, nomesMeses[mesIndex], anoSelect, valAluguel, valCond, valMulta);
+  const benefPixAdmin = document.getElementById('beneficiarioPixGlobal')?.value.trim() || configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO;
+
+  abrirJanelaRecibo(
+    nomeApt, morador, valorTotalParaRecibo, dataInput, nomesMeses[mesIndex], anoSelect,
+    valAluguel, valCond, valMulta,
+    {
+      modo1: m1,
+      valor1: v1,
+      modo2: m2,
+      valor2: v2,
+      locador: ADMIN_PADRAO_NOME,
+      cpfLocador: ADMIN_PADRAO_CPF,
+      beneficiarioPix: benefPixAdmin
+    }
+  );
 
   const checkImpresso = tr.querySelector('.check-impresso');
   if (checkImpresso && !checkImpresso.checked) {
@@ -3508,7 +4181,7 @@ async function duplicarParaMesesSeguintes() {
   await salvarEstadoImediato();
 
   if (mesIndex === 11) {
-    alert("Você já está em Dezembro.");
+    mostrarToast("Você já está em Dezembro.");
     return;
   }
 
@@ -3522,7 +4195,7 @@ async function duplicarParaMesesSeguintes() {
   const contasOrigem = resC.data || [];
 
   if (unidadesOrigem.length === 0) {
-    alert("Não há imóveis cadastrados neste mês para copiar.");
+    mostrarToast("Não há imóveis cadastrados neste mês para copiar.");
     return;
   }
 
@@ -3591,10 +4264,10 @@ async function duplicarParaMesesSeguintes() {
     }
 
     setStatusSync('sync-ok', '☁️ Copiado com sucesso!');
-    alert('Copiado com sucesso para os próximos meses de ' + ano + '!');
+    mostrarToast('Copiado com sucesso para os próximos meses de ' + ano + '!');
   } catch (err) {
     setStatusSync('sync-err', '⚠️ Erro ao copiar');
-    alert('Erro ao copiar: ' + err.message);
+    mostrarToast('Erro ao copiar: ' + err.message);
   }
 }
 
@@ -3605,7 +4278,7 @@ function imprimirRelatorioPix() {
   const linhas = document.querySelectorAll('#tabelaCorpoComprovantes tr');
 
   if (linhas.length === 0) {
-    alert('Não há pagamentos em Pix cadastrados neste mês.');
+    mostrarToast('Não há pagamentos em Pix cadastrados neste mês.');
     return;
   }
 
@@ -3838,7 +4511,7 @@ async function salvarRegimentoInterno(event) {
   if (!file) return;
 
   if (file.size > MAX_TAMANHO_DOCUMENTO_MB * 1024 * 1024) {
-    alert(`Arquivo muito grande. O limite máximo é de ${MAX_TAMANHO_DOCUMENTO_MB} MB.`);
+    mostrarToast(`Arquivo muito grande. O limite máximo é de ${MAX_TAMANHO_DOCUMENTO_MB} MB.`);
     return;
   }
 
@@ -3873,11 +4546,11 @@ async function salvarRegimentoInterno(event) {
       await supabaseClient.storage.from('documentos').remove([anterior.arquivo_url]);
     }
 
-    input.value = '';
+    limparDropzone(input.id);
     await carregarDocumentosAdmin();
-    alert('✅ Regimento Interno salvo! Já está disponível para todos os inquilinos.');
+    mostrarToast('✅ Regimento Interno salvo! Já está disponível para todos os inquilinos.');
   } catch (err) {
-    alert('Erro ao salvar Regimento Interno: ' + err.message);
+    mostrarToast('Erro ao salvar Regimento Interno: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '📤 Anexar / Atualizar Regimento Interno';
@@ -3893,12 +4566,12 @@ async function salvarContratoUnidade(event) {
   const btn = document.getElementById('btnSalvarContrato');
 
   if (!apt || !file) {
-    alert('Selecione o apartamento e o arquivo do contrato.');
+    mostrarToast('Selecione o apartamento e o arquivo do contrato.');
     return;
   }
 
   if (file.size > MAX_TAMANHO_DOCUMENTO_MB * 1024 * 1024) {
-    alert(`Arquivo muito grande. O limite máximo é de ${MAX_TAMANHO_DOCUMENTO_MB} MB.`);
+    mostrarToast(`Arquivo muito grande. O limite máximo é de ${MAX_TAMANHO_DOCUMENTO_MB} MB.`);
     return;
   }
 
@@ -3936,11 +4609,11 @@ async function salvarContratoUnidade(event) {
     }
 
     document.getElementById('contratoTituloInput').value = '';
-    input.value = '';
+    limparDropzone(input.id);
     await carregarDocumentosAdmin();
-    alert(`✅ Contrato da unidade ${apt} salvo com sucesso! Somente o inquilino desta unidade poderá visualizá-lo.`);
+    mostrarToast(`✅ Contrato da unidade ${apt} salvo com sucesso! Somente o inquilino desta unidade poderá visualizá-lo.`);
   } catch (err) {
-    alert('Erro ao salvar contrato: ' + err.message);
+    mostrarToast('Erro ao salvar contrato: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '📤 Salvar Contrato da Unidade';
@@ -4010,6 +4683,7 @@ async function carregarDocumentosMorador() {
   }
 }
 
-// Inicia o sistema
+// Inicializa áreas de arrastar arquivos e inicia o sistema
+inicializarDropzones();
 iniciarAplicacao();
 
