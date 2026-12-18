@@ -3,10 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title>Sistema de Controle de Aluguel e Condomínio</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232c3e50'/%3E%3Crect x='14' y='12' width='24' height='42' rx='2' fill='%233498db'/%3E%3Crect x='38' y='24' width='14' height='30' rx='2' fill='%2327ae60'/%3E%3Crect x='19' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='42' y='30' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='42' y='39' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='23' y='45' width='6' height='9' rx='1' fill='%23ecf0f1'/%3E%3C/svg%3E">
   
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261218d">
 
   <!-- Bibliotecas Externas -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -180,6 +183,9 @@
         </div>
         <div id="moradorStatusBadge" class="badge-grande badge-pendente">🔴 Pendente</div>
       </div>
+
+      <!-- AVISO AUTOMÁTICO DE VENCIMENTO / MULTA POR ATRASO (A PARTIR DE JAN/2027, TODO DIA 14+) -->
+      <div id="moradorBannerVencimento" class="vencimento-banner" style="display: none;"></div>
 
       <!-- BLOCO DE OBSERVAÇÕES, MULTAS E ADVERTÊNCIAS DO MORADOR -->
     <div id="moradorBlocoOcorrencias" style="display: none; margin-bottom: 20px;">
@@ -483,10 +489,15 @@
       <button class="tab-button" id="tabBtnComprovantes" onclick="abrirAba('abaComprovantes', this)">
         🧾 Comprovantes Pix <span id="badgePendentesPix" class="nav-pill" style="display:none;">0</span>
       </button>
+      <button class="tab-button" id="tabBtnCobrancas" onclick="abrirAba('abaCobrancas', this)">
+        🔔 Cobranças / Vencimentos <span id="badgeCobrancasPendentes" class="nav-pill" style="display:none;">0</span>
+      </button>
       <button class="tab-button" onclick="abrirAba('abaOcorrencias', this)">⚠️ Obs, Multas & Advertências</button>
       <button class="tab-button" onclick="abrirAba('abaResumo', this)">📊 Resumo Financeiro</button>
+      <button class="tab-button" id="tabBtnCaixa" onclick="abrirAba('abaCaixa', this)">💰 Dinheiro em Caixa</button>
       <button class="tab-button" onclick="abrirAba('abaAcessos', this)">👥 Moradores &amp; Convites</button>
       <button class="tab-button" onclick="abrirAba('abaDocumentos', this)">📄 Contratos &amp; Regimento</button>
+      <button class="tab-button" id="tabBtnUsoPlano" onclick="abrirAba('abaUsoPlano', this)">☁️ Uso do Plano</button>
     </div>
 
     <!-- ABA 1: Aluguéis -->
@@ -748,7 +759,10 @@
     <div id="abaResumo" class="tab-content">      
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 15px; gap: 10px;">
         <h2 id="tituloResumo" style="text-align: left; margin: 0;">Balanço Financeiro</h2>
-        <button id="btnExportarResumo" class="btn-pdf no-print" onclick="exportarResumoPDF()">📄 Exportar Balanço em PDF</button>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;" class="no-print">
+          <button type="button" class="btn-recibo" onclick="irParaAbaCaixa()">💰 Dinheiro em Caixa</button>
+          <button id="btnExportarResumo" class="btn-pdf" onclick="exportarResumoPDF()">📄 Exportar Balanço em PDF</button>
+        </div>
       </div>
       <div class="resumo-grid">
         <div class="card-resumo dinheiro">
@@ -784,6 +798,211 @@
       <div class="grafico-container">
         <canvas id="graficoPizza"></canvas>
       </div>
+    </div>
+
+    <!-- ABA: DINHEIRO EM CAIXA (EXCLUSIVA DO ADMIN — SOBRA + OBSERVAÇÕES + CUSTOS DO CAIXA) -->
+    <div id="abaCaixa" class="tab-content no-print">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+        <div>
+          <h2 style="text-align: left; margin: 0;">💰 Dinheiro em Caixa (Reserva / Sobra)</h2>
+          <p style="font-size: 12.5px; color: #555; margin-top: 4px;">
+            Controle do dinheiro que <strong>sobra</strong>, com observações explicando o porquê desse valor e custos que saem <strong>somente deste caixa</strong> (sem alterar Gastos nem o Balanço Financeiro do mês).
+          </p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn-copy" onclick="carregarCaixaAdmin(true)">🔄 Atualizar Caixa</button>
+          <button type="button" class="btn-pdf" onclick="imprimirExtratoCaixa()">🖨️ Imprimir Extrato</button>
+        </div>
+      </div>
+
+      <div id="caixaAvisoSql" class="alert-box alert-warning" style="display: none;">
+        ⚠️ <strong>Configuração no Supabase pendente:</strong> Execute o arquivo <code>sql_caixa_admin.sql</code> no <em>SQL Editor</em> do Supabase para ativar o salvamento das observações, entradas e custos do caixa na nuvem.
+      </div>
+
+      <!-- Cards principais -->
+      <div class="caixa-resumo-grid">
+        <div class="caixa-card is-saldo" id="caixaCardSaldoGeral">
+          <div class="caixa-card-titulo">💰 Saldo Atual em Caixa (Geral)</div>
+          <div class="caixa-card-valor" id="caixaSaldoGeral" style="color: #16a085;">R$ 0,00</div>
+          <div class="caixa-card-sub" id="caixaSaldoGeralSub">Entradas: R$ 0,00 • Custos: R$ 0,00</div>
+        </div>
+
+        <div class="caixa-card is-sobra">
+          <div class="caixa-card-titulo" id="caixaCardSobraTitulo">Sobra do Mês (Dinheiro − Gastos)</div>
+          <div class="caixa-card-valor" id="caixaSobraMes" style="color: #2980b9;">R$ 0,00</div>
+          <div class="caixa-card-sub" id="caixaSobraMesSub">Dinheiro recebido: R$ 0,00 • Gastos: R$ 0,00</div>
+          <div class="caixa-card-acao" id="caixaAreaBotaoTransferirSobra"></div>
+        </div>
+
+        <div class="caixa-card is-custo">
+          <div class="caixa-card-titulo">➖ Custos Retirados do Caixa</div>
+          <div class="caixa-card-valor" id="caixaTotalCustos" style="color: #c0392b;">R$ 0,00</div>
+          <div class="caixa-card-sub" id="caixaTotalCustosSub">No mês selecionado: R$ 0,00 (não altera o Balanço)</div>
+        </div>
+
+        <div class="caixa-card is-liquido">
+          <div class="caixa-card-titulo" id="caixaCardLiquidoTitulo">Sobra Líquida do Mês</div>
+          <div class="caixa-card-valor" id="caixaLiquidoMes" style="color: #7d3c98;">R$ 0,00</div>
+          <div class="caixa-card-sub" id="caixaLiquidoMesSub">Sobra do mês descontando custos deste caixa</div>
+        </div>
+      </div>
+
+      <!-- Grade principal: Observações + Formulário de Custo / Entrada -->
+      <div class="admin-grid-2" style="margin-bottom: 22px;">
+        <!-- Card Observações -->
+        <div class="upload-card caixa-obs-card">
+          <h3 style="margin-bottom: 8px; color: #2c3e50;">📝 Observações — Por que desse dinheiro?</h3>
+          <p style="font-size: 12.5px; color: #666; margin-bottom: 12px;">
+            Anote a origem do dinheiro em caixa, justificativas de sobras, acordos ou destino planejado para essa reserva.
+          </p>
+
+          <div class="caixa-obs-bloco">
+            <label for="caixaObsGlobal" style="display: block; font-size: 13px; color: #2c3e50; margin-bottom: 5px;">
+              📌 Observação Geral do Caixa (sempre visível):
+            </label>
+            <textarea id="caixaObsGlobal" class="caixa-obs-textarea" placeholder="Ex: Reserva em dinheiro físico guardada para emergências do prédio, troco de aluguéis e pequenos reparos..."></textarea>
+            <div class="caixa-obs-rodape">
+              <span class="caixa-obs-data" id="caixaObsGlobalData">Nenhuma anotação salva ainda.</span>
+              <button type="button" id="btnSalvarObsCaixaGlobal" class="btn-copy" style="padding: 8px 14px;" onclick="salvarObservacaoCaixa('global')">
+                💾 Salvar Obs. Geral
+              </button>
+            </div>
+          </div>
+
+          <div class="caixa-obs-bloco">
+            <label for="caixaObsMes" id="caixaObsMesLabel" style="display: block; font-size: 13px; color: #2c3e50; margin-bottom: 5px;">
+              📅 Observação do Mês:
+            </label>
+            <textarea id="caixaObsMes" class="caixa-obs-textarea" placeholder="Ex: Sobrou este dinheiro porque não houve gasto de manutenção neste mês / parte do apt 201 foi guardada no caixa..."></textarea>
+            <div class="caixa-obs-rodape">
+              <span class="caixa-obs-data" id="caixaObsMesData">Nenhuma anotação salva para este mês.</span>
+              <button type="button" id="btnSalvarObsCaixaMes" class="btn-copy" style="padding: 8px 14px;" onclick="salvarObservacaoCaixa('mes')">
+                💾 Salvar Obs. do Mês
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card Adicionar Custo (Só Caixa) / Entrada -->
+        <div class="upload-card caixa-form-card" id="caixaFormCard">
+          <h3 id="caixaFormTitulo" style="margin-bottom: 6px; color: #2c3e50;">➖ Adicionar Custo (retira somente do caixa)</h3>
+          <p id="caixaFormDescricao" style="font-size: 12.5px; color: #666; margin-bottom: 14px;">
+            Qualquer <strong>Custo / Retirada</strong> lançado aqui desconta <strong>apenas do Dinheiro em Caixa</strong> — não aparece em <em>Gastos / Despesas</em> e não altera o <em>Saldo Final</em> mensal.
+          </p>
+
+          <form onsubmit="salvarMovimentoCaixa(event)">
+            <div class="form-group">
+              <label for="caixaMovTipo">Tipo de Lançamento:</label>
+              <select id="caixaMovTipo" onchange="atualizarEstiloFormCaixa()">
+                <option value="custo" selected>➖ Custo / Retirada (sai somente deste caixa)</option>
+                <option value="entrada">➕ Entrada / Sobra (soma neste caixa)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="caixaMovDescricao">Descrição:</label>
+              <input type="text" id="caixaMovDescricao" placeholder="Ex: Compra de lâmpadas, chaveiro, conserto rápido..." required>
+            </div>
+
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <div class="form-group" style="flex: 1; min-width: 125px;">
+                <label for="caixaMovValor">Valor (R$):</label>
+                <input type="number" step="0.01" min="0.01" id="caixaMovValor" placeholder="Ex: 150.00" required>
+              </div>
+              <div class="form-group" style="flex: 1; min-width: 135px;">
+                <label for="caixaMovData">Data:</label>
+                <input type="date" id="caixaMovData" required>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="caixaMovMesSelect">Mês de Referência:</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="caixaMovMesSelect" style="flex: 1.4;">
+                  <option value="0">Janeiro</option>
+                  <option value="1">Fevereiro</option>
+                  <option value="2">Março</option>
+                  <option value="3">Abril</option>
+                  <option value="4">Maio</option>
+                  <option value="5">Junho</option>
+                  <option value="6">Julho</option>
+                  <option value="7">Agosto</option>
+                  <option value="8">Setembro</option>
+                  <option value="9">Outubro</option>
+                  <option value="10">Novembro</option>
+                  <option value="11">Dezembro</option>
+                </select>
+                <select id="caixaMovAnoSelect" style="flex: 1;">
+                  <option value="2024">2024</option>
+                  <option value="2025">2025</option>
+                  <option value="2026">2026</option>
+                  <option value="2027">2027</option>
+                  <option value="2028">2028</option>
+                  <option value="2029">2029</option>
+                  <option value="2030">2030</option>
+                  <option value="2031">2031</option>
+                  <option value="2032">2032</option>
+                  <option value="2033">2033</option>
+                  <option value="2034">2034</option>
+                  <option value="2035">2035</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="caixaMovObservacao">Observação / Motivo (opcional):</label>
+              <textarea id="caixaMovObservacao" class="caixa-obs-textarea" style="min-height: 68px;" placeholder="Ex: Motivo do gasto ou de onde veio esse dinheiro..."></textarea>
+            </div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="submit" id="btnSalvarMovCaixa" class="btn-danger" style="flex: 1; padding: 11px;">
+                ➖ Descontar Custo do Caixa
+              </button>
+              <button type="button" id="btnCancelarEdicaoCaixa" class="btn-warning" style="display: none; padding: 11px;" onclick="cancelarEdicaoMovCaixa()">
+                Cancelar Edição
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Histórico / Extrato do Caixa -->
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+        <h3 style="margin: 0; color: #2c3e50;">📋 Extrato de Movimentações do Caixa</h3>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <select id="filtroCaixaPeriodo" onchange="renderizarTabelaCaixa()" style="width: auto; min-width: 195px; padding: 7px 10px; font-size: 13px;">
+            <option value="todos">Todos os meses (geral)</option>
+            <option value="mes_selecionado">Apenas mês selecionado no topo</option>
+          </select>
+          <select id="filtroCaixaTipo" onchange="renderizarTabelaCaixa()" style="width: auto; min-width: 185px; padding: 7px 10px; font-size: 13px;">
+            <option value="todos">Todos os lançamentos</option>
+            <option value="custo">Somente Custos / Retiradas</option>
+            <option value="entrada">Somente Entradas / Sobras</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="caixaResumoFiltro" class="caixa-resumo-filtro" style="margin-bottom: 10px;">
+        <span>Entradas no filtro: <strong>R$ 0,00</strong></span>
+        <span>Custos no filtro: <strong>R$ 0,00</strong></span>
+        <span>Saldo no filtro: <strong>R$ 0,00</strong></span>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 105px;">Data</th>
+            <th style="width: 120px;">Mês Ref.</th>
+            <th style="width: 155px;">Tipo</th>
+            <th>Descrição e Observação</th>
+            <th style="width: 130px;">Valor</th>
+            <th style="width: 165px;">Ações</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaCorpoCaixa">
+          <tr><td colspan="6" style="text-align: center; color: #7f8c8d; padding: 18px;">Carregando movimentações do caixa...</td></tr>
+        </tbody>
+      </table>
     </div>
 
     <!-- ABA 7: GESTÃO DE MORADORES, LINKS DE CONVITE E BACKUP -->
@@ -1089,6 +1308,313 @@
       </table>
     </div>
 
+    <!-- ABA 9: MONITORAMENTO DE USO DO PLANO GRATUITO (SUPABASE) -->
+    <div id="abaUsoPlano" class="tab-content no-print">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+        <div>
+          <h2 style="text-align: left; margin: 0;">☁️ Uso do Plano Gratuito (Supabase)</h2>
+          <p id="usoAtualizadoEm" style="font-size: 12px; color: #7f8c8d; margin-top: 4px;">
+            Clique em "Atualizar Uso" para consultar os dados reais do seu projeto.
+          </p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" id="btnAtualizarUsoSupabase" class="btn-add" onclick="carregarUsoSupabase(true)">🔄 Atualizar Uso</button>
+          <a href="https://supabase.com/dashboard" target="_blank" rel="noopener noreferrer" class="btn-copy" style="text-decoration: none; display: inline-flex; align-items: center;">
+            ↗️ Painel Supabase (Egress / Billing)
+          </a>
+        </div>
+      </div>
+
+      <div id="usoErroBox" class="alert-box alert-warning" style="display: none;"></div>
+
+      <!-- Cards principais com barra de progresso -->
+      <div class="uso-grid">
+        <!-- Storage -->
+        <div class="uso-card" id="usoCardStorage">
+          <div class="uso-card-topo">
+            <span class="uso-card-label">🗂️ Arquivos (Storage)</span>
+            <span class="uso-pct-badge" id="usoStoragePct">--%</span>
+          </div>
+          <div class="uso-card-valor" id="usoStorageValor">--</div>
+          <div class="uso-progress-track">
+            <div class="uso-progress-fill" id="usoStorageBar"></div>
+          </div>
+          <div class="uso-card-sub" id="usoStorageSub">Aguardando leitura...</div>
+        </div>
+
+        <!-- Banco de Dados -->
+        <div class="uso-card" id="usoCardDb">
+          <div class="uso-card-topo">
+            <span class="uso-card-label">🗄️ Banco de Dados</span>
+            <span class="uso-pct-badge" id="usoDbPct">--%</span>
+          </div>
+          <div class="uso-card-valor" id="usoDbValor">--</div>
+          <div class="uso-progress-track">
+            <div class="uso-progress-fill" id="usoDbBar"></div>
+          </div>
+          <div class="uso-card-sub" id="usoDbSub">Inclui tabelas, índices e schemas internos.</div>
+        </div>
+
+        <!-- Usuários Auth -->
+        <div class="uso-card" id="usoCardAuth">
+          <div class="uso-card-topo">
+            <span class="uso-card-label">👤 Usuários Ativos (MAU*)</span>
+            <span class="uso-pct-badge" id="usoAuthPct">--%</span>
+          </div>
+          <div class="uso-card-valor" id="usoAuthValor">--</div>
+          <div class="uso-progress-track">
+            <div class="uso-progress-fill" id="usoAuthBar"></div>
+          </div>
+          <div class="uso-card-sub" id="usoAuthSub">*Estimativa por último login no mês.</div>
+        </div>
+
+        <!-- Atividade / Pausa -->
+        <div class="uso-card" id="usoCardAtividade">
+          <div class="uso-card-topo">
+            <span class="uso-card-label">⏱️ Última Gravação</span>
+            <span class="uso-pct-badge" id="usoAtividadeBadge">OK</span>
+          </div>
+          <div class="uso-card-valor" id="usoAtividadeValor" style="font-size: 18px;">--</div>
+          <div class="uso-card-sub" id="usoAtividadeSub">
+            O plano gratuito pausa após 7 dias sem uso (seu <code>keepalive.yml</code> evita isso).
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabelas detalhadas -->
+      <h3 style="margin: 22px 0 8px 0; color: #2c3e50;">🪣 Uso por Bucket de Arquivos</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Bucket</th>
+            <th style="width: 120px;">Arquivos</th>
+            <th style="width: 140px;">Espaço Usado</th>
+            <th style="width: 180px;">Limite por Arquivo (Bucket)</th>
+            <th style="width: 110px;">Acesso</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaUsoBuckets">
+          <tr><td colspan="5" style="text-align: center; color: #7f8c8d; padding: 14px;">Clique em "Atualizar Uso" para carregar.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="margin: 22px 0 8px 0; color: #2c3e50;">📋 Espaço e Registros por Tabela (<code>public</code>)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Tabela</th>
+            <th style="width: 130px;">Registros</th>
+            <th style="width: 150px;">Espaço em Disco</th>
+            <th style="width: 160px;">% do Ref. 500 MB</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaUsoTabelas">
+          <tr><td colspan="4" style="text-align: center; color: #7f8c8d; padding: 14px;">Clique em "Atualizar Uso" para carregar.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="margin: 22px 0 8px 0; color: #2c3e50;">📦 Maiores Arquivos no Storage (Top 10)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 130px;">Bucket</th>
+            <th>Caminho do Arquivo</th>
+            <th style="width: 120px;">Tamanho</th>
+            <th style="width: 140px;">Tipo</th>
+            <th style="width: 130px;">Enviado em</th>
+            <th style="width: 100px;">Ação</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaUsoMaioresArquivos">
+          <tr><td colspan="6" style="text-align: center; color: #7f8c8d; padding: 14px;">Clique em "Atualizar Uso" para carregar.</td></tr>
+        </tbody>
+      </table>
+
+      <div class="uso-info-box">
+        <strong>ℹ️ O que NÃO é possível medir direto pelo banco / navegador:</strong>
+        <ul>
+          <li><strong>Tráfego de rede (Egress / Cached Egress)</strong> — consumido toda vez que moradores abrem PDFs, imagens ou carregam dados. Esse contador fica apenas na camada de CDN/API do painel do Supabase.</li>
+          <li><strong>Contagem oficial de MAU de faturamento</strong> (renovações de sessão), <strong>Edge Functions</strong>, <strong>Realtime</strong>, <strong>Transformações de Imagem</strong> e <strong>status oficial de pausa</strong>.</li>
+        </ul>
+        <span style="font-size: 12px; color: #4a5568;">
+          Os limites exibidos nas barras (referência do plano gratuito: <strong>1 GB</strong> Storage, <strong>500 MB</strong> Banco, <strong>50.000</strong> MAU e <strong>50 MB</strong>/arquivo) podem ser conferidos em <em>Usage / Billing</em> no painel oficial do Supabase e editados em <code>LIMITES_PLANO_FREE</code> no topo do <code>script.js</code>.
+        </span>
+      </div>
+    </div>
+
+    <!-- ABA 10: COBRANÇAS, VENCIMENTOS, MULTA AUTOMÁTICA E WHATSAPP -->
+    <div id="abaCobrancas" class="tab-content no-print">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+        <div>
+          <h2 style="text-align: left; margin: 0;">🔔 Cobranças, Vencimentos e Multa por Atraso</h2>
+          <p style="font-size: 12.5px; color: #555; margin-top: 4px;">
+            Lista automática de quem ainda não pagou, está perto do vencimento ou em atraso, com mensagem pronta para envio no WhatsApp.
+          </p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" id="btnRecalcularMultasAtraso" class="btn-add" onclick="recalcularESincronizarCobrancasAdmin()">
+            🔄 Recalcular Multas e Atualizar
+          </button>
+        </div>
+      </div>
+
+      <div id="cobrancaAvisoSql" class="alert-box alert-warning" style="display: none;">
+        ⚠️ <strong>Sincronização no banco pendente:</strong> O cálculo automático e o WhatsApp já estão funcionando na tela. Para gravar as colunas <code>multa_atraso</code>, <code>dias_atraso</code>, <code>pct_multa_atraso</code>, a vigência e a isenção no Supabase, execute o arquivo <code>sql_multa_atraso.sql</code> no <em>SQL Editor</em>.
+      </div>
+
+      <div id="cobrancaInfoVigencia" class="alert-box" style="display: none; background: #ebf5fb; border-left: 4px solid #2980b9; color: #1b4f72;"></div>
+
+      <!-- Configuração da regra de vencimento e aviso -->
+      <div class="pix-config-container" style="border-left-color: #e67e22;">
+        <div style="width: 140px;">
+          <label for="cobrancaDiaVencimento">📅 Dia Vencimento:</label>
+          <input type="number" id="cobrancaDiaVencimento" min="1" max="31" value="16">
+        </div>
+        <div style="width: 155px;">
+          <label for="cobrancaDiaInicioAviso">⏰ Avisar a partir:</label>
+          <input type="number" id="cobrancaDiaInicioAviso" min="1" max="31" value="14">
+        </div>
+        <div style="min-width: 215px;">
+          <label for="cobrancaInicioMes">🗓️ Vigente a partir de:</label>
+          <div style="display: flex; gap: 6px;">
+            <select id="cobrancaInicioMes" style="flex: 1.4; min-width: 118px;">
+              <option value="0" selected>Janeiro</option>
+              <option value="1">Fevereiro</option>
+              <option value="2">Março</option>
+              <option value="3">Abril</option>
+              <option value="4">Maio</option>
+              <option value="5">Junho</option>
+              <option value="6">Julho</option>
+              <option value="7">Agosto</option>
+              <option value="8">Setembro</option>
+              <option value="9">Outubro</option>
+              <option value="10">Novembro</option>
+              <option value="11">Dezembro</option>
+            </select>
+            <select id="cobrancaInicioAno" style="flex: 1; min-width: 82px;">
+              <option value="2026">2026</option>
+              <option value="2027" selected>2027</option>
+              <option value="2028">2028</option>
+              <option value="2029">2029</option>
+              <option value="2030">2030</option>
+              <option value="2031">2031</option>
+              <option value="2032">2032</option>
+              <option value="2033">2033</option>
+              <option value="2034">2034</option>
+              <option value="2035">2035</option>
+            </select>
+          </div>
+        </div>
+        <button type="button" class="btn-copy" onclick="salvarConfigVencimentoAdmin()">
+          💾 Salvar Regra
+        </button>
+        <div style="flex: 1; min-width: 235px; font-size: 12px; color: #444; line-height: 1.5; align-self: center;">
+          <strong>Regra automática (Aluguel + Condomínio):</strong><br>
+          • Atraso de até <strong>5 dias</strong>: multa de <strong>10,00%</strong><br>
+          • Atraso <strong>superior a 5 dias</strong>: multa de <strong>20,00%</strong><br>
+          • Válida somente de <strong id="cobrancaResumoVigencia">Janeiro/2027</strong> em diante
+        </div>
+      </div>
+
+      <!-- Cards de resumo -->
+      <div class="cobranca-resumo-grid">
+        <div class="card-resumo gasto" style="border-left-color: #922b21; background: #fdf2f2;">
+          <div class="card-titulo">Atrasados &gt; 5 dias (20%)</div>
+          <div class="card-valor" id="cobCardQtd20" style="color: #78281f;">0 unidade(s)</div>
+          <div id="cobCardTotal20" style="font-size: 12px; color: #78281f; margin-top: 3px;">R$ 0,00 em aberto</div>
+        </div>
+        <div class="card-resumo gasto" style="border-left-color: #e74c3c; background: #fff8f5;">
+          <div class="card-titulo">Atrasados 1 a 5 dias (10%)</div>
+          <div class="card-valor" id="cobCardQtd10" style="color: #c0392b;">0 unidade(s)</div>
+          <div id="cobCardTotal10" style="font-size: 12px; color: #922b21; margin-top: 3px;">R$ 0,00 em aberto</div>
+        </div>
+        <div class="card-resumo dinheiro" style="border-left-color: #e67e22; background: #fef9e7;">
+          <div class="card-titulo">Perto / Vence Hoje</div>
+          <div class="card-valor" id="cobCardQtdPerto" style="color: #935116;">0 unidade(s)</div>
+          <div id="cobCardTotalPerto" style="font-size: 12px; color: #7d6608; margin-top: 3px;">R$ 0,00 a vencer</div>
+        </div>
+        <div class="card-resumo pix" style="border-left-color: #2980b9; background: #ebf5fb;">
+          <div class="card-titulo">Enviados (Em Análise)</div>
+          <div class="card-valor" id="cobCardQtdAnalise" style="color: #1b4f72;">0 unidade(s)</div>
+          <div id="cobCardTotalAnalise" style="font-size: 12px; color: #1b4f72; margin-top: 3px;">R$ 0,00 aguardando</div>
+        </div>
+      </div>
+
+      <!-- Filtros -->
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <div>
+            <label for="filtroCobrancaPeriodo" style="font-size: 12px;">Período:</label>
+            <select id="filtroCobrancaPeriodo" onchange="renderizarTabelaCobrancas()" style="width: auto; min-width: 220px; padding: 7px 10px; font-size: 13px;">
+              <option value="todos_pendentes">Todos os meses até o atual</option>
+              <option value="mes_selecionado">Apenas mês selecionado no topo</option>
+            </select>
+          </div>
+          <div>
+            <label for="filtroCobrancaStatus" style="font-size: 12px;">Situação:</label>
+            <select id="filtroCobrancaStatus" onchange="renderizarTabelaCobrancas()" style="width: auto; min-width: 230px; padding: 7px 10px; font-size: 13px;">
+              <option value="cobrar">Atrasados e perto do vencimento</option>
+              <option value="todos">Todos os não pagos (inclui no prazo)</option>
+              <option value="atrasado_20">Atrasados &gt; 5 dias (20%)</option>
+              <option value="atrasado_10">Atrasados até 5 dias (10%)</option>
+              <option value="perto_hoje">Perto do vencimento / Vence hoje</option>
+              <option value="em_analise">Em análise (já enviou comprovante)</option>
+              <option value="no_prazo">No prazo (antes do aviso)</option>
+              <option value="antes_vigencia">Anteriores ao início da regra (sem multa)</option>
+            </select>
+          </div>
+        </div>
+        <div id="cobContadorExibido" style="font-size: 12.5px; color: #555; font-weight: bold;">0 registros</div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="min-width: 170px;">Unidade / Morador</th>
+            <th style="width: 130px;">Mês / Vencimento</th>
+            <th style="width: 155px;">Situação</th>
+            <th style="width: 135px;">Base (Alug. + Cond.)</th>
+            <th style="width: 135px;">Multa Atraso</th>
+            <th style="width: 120px;">Total Atualizado</th>
+            <th style="width: 265px;">Ações / WhatsApp</th>
+          </tr>
+        </thead>
+        <tbody id="tabelaCorpoCobrancas">
+          <tr><td colspan="7" style="text-align: center; color: #7f8c8d; padding: 18px;">Carregando lista de cobranças...</td></tr>
+        </tbody>
+      </table>
+
+      <!-- Personalização opcional dos modelos de texto WhatsApp -->
+      <details class="modelo-msg-box">
+        <summary>✏️ Personalizar textos prontos das mensagens de WhatsApp (opcional)</summary>
+        <p style="font-size: 12px; color: #555; margin-top: 8px;">
+          Variáveis disponíveis: <code>{nome}</code>, <code>{unidade}</code>, <code>{mes}</code>, <code>{vencimento}</code>, <code>{prazo}</code>, <code>{dias}</code>, <code>{limite10}</code>, <code>{inicio20}</code>, <code>{base}</code>, <code>{extras}</code>, <code>{multa}</code>, <code>{pct}</code>, <code>{total}</code>, <code>{total10}</code>, <code>{total20}</code>, <code>{pix}</code>, <code>{favorecido}</code>, <code>{link}</code>.
+        </p>
+        <div class="modelo-msg-grid">
+          <div class="form-group">
+            <label for="tplMsgPerto">Perto do vencimento (ex.: dias 14 e 15):</label>
+            <textarea id="tplMsgPerto" class="msg-preview-textarea" style="min-height: 165px;"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="tplMsgHoje">Vence hoje (ex.: dia 16):</label>
+            <textarea id="tplMsgHoje" class="msg-preview-textarea" style="min-height: 165px;"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="tplMsg10">Atraso de 1 a 5 dias (multa 10%):</label>
+            <textarea id="tplMsg10" class="msg-preview-textarea" style="min-height: 165px;"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="tplMsg20">Atraso superior a 5 dias (multa 20%):</label>
+            <textarea id="tplMsg20" class="msg-preview-textarea" style="min-height: 165px;"></textarea>
+          </div>
+        </div>
+        <div style="display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px;">
+          <button type="button" class="btn-warning" onclick="restaurarModelosWhatsappCobranca()">↩️ Restaurar Textos Padrão</button>
+          <button type="button" class="btn-add" onclick="salvarModelosWhatsappCobranca()">💾 Salvar Textos Personalizados</button>
+        </div>
+      </details>
+    </div>
+
   </div>
 
   <!-- =================================================================== -->
@@ -1109,11 +1635,49 @@
     </div>
   </div>
 
+  <!-- =================================================================== -->
+  <!-- MODAL AUTOMÁTICO DE AVISO DE VENCIMENTO / MULTA (PORTAL MORADOR)    -->
+  <!-- =================================================================== -->
+  <div id="modalAvisoVencimento" class="modal-overlay" style="display: none;" onclick="if(event.target.id==='modalAvisoVencimento') fecharModalAvisoVencimento();">
+    <div class="aviso-venc-box">
+      <div id="modalAvisoVencHeader" class="aviso-venc-header">
+        <h3 id="modalAvisoVencTitulo">⏰ Lembrete de Vencimento</h3>
+        <button type="button" class="aviso-venc-close" onclick="fecharModalAvisoVencimento()" aria-label="Fechar aviso">✖</button>
+      </div>
+      <div id="modalAvisoVencBody" class="aviso-venc-body"></div>
+      <div class="aviso-venc-footer">
+        <button type="button" class="btn-copy" onclick="fecharModalAvisoVencimento()">Entendi, fechar</button>
+        <button type="button" class="btn-add" id="btnModalAvisoIrPagamento" onclick="irParaPagamentoDoAviso()">💳 Ir para Pagamento</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL PRÉVIA / EDIÇÃO DA MENSAGEM DE COBRANÇA WHATSAPP (ADMIN)      -->
+  <!-- =================================================================== -->
+  <div id="modalWhatsappCobranca" class="modal-overlay" style="display: none;" onclick="if(event.target.id==='modalWhatsappCobranca') fecharModalWhatsappCobranca();">
+    <div class="aviso-venc-box" style="max-width: 600px;">
+      <div class="aviso-venc-header" style="background: linear-gradient(135deg, #1e8449, #27ae60);">
+        <h3 id="modalWppCobTitulo">📲 Mensagem de Cobrança — WhatsApp</h3>
+        <button type="button" class="aviso-venc-close" onclick="fecharModalWhatsappCobranca()" aria-label="Fechar">✖</button>
+      </div>
+      <div class="aviso-venc-body">
+        <p id="modalWppCobDestinatario" style="font-size: 13px; color: #34495e; margin-bottom: 8px; font-weight: 600;"></p>
+        <textarea id="modalWppCobTexto" class="msg-preview-textarea" style="min-height: 250px;"></textarea>
+      </div>
+      <div class="aviso-venc-footer">
+        <button type="button" class="btn-danger" onclick="fecharModalWhatsappCobranca()">Fechar</button>
+        <button type="button" class="btn-copy" onclick="copiarTextoModalWhatsappCobranca()">📋 Copiar Texto</button>
+        <button type="button" class="btn-add" onclick="enviarModalWhatsappCobranca()">📲 Abrir no WhatsApp</button>
+      </div>
+    </div>
+  </div>
+
   <!-- CONTAINER DE NOTIFICAÇÕES TOAST -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="config.js"></script>
-  <script src="script.js"></script>
+  <script src="config.js?v=20261218d"></script>
+  <script src="script.js?v=20261218d"></script>
 
 </body>
 </html>
