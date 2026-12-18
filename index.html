@@ -9,7 +9,7 @@
   <title>Sistema de Controle de Aluguel e Condomínio</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232c3e50'/%3E%3Crect x='14' y='12' width='24' height='42' rx='2' fill='%233498db'/%3E%3Crect x='38' y='24' width='14' height='30' rx='2' fill='%2327ae60'/%3E%3Crect x='19' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='18' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='27' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='19' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='28' y='36' width='5' height='5' rx='1' fill='%23f1c40f'/%3E%3Crect x='42' y='30' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='42' y='39' width='6' height='5' rx='1' fill='%23ecf0f1'/%3E%3Crect x='23' y='45' width='6' height='9' rx='1' fill='%23ecf0f1'/%3E%3C/svg%3E">
   
-  <link rel="stylesheet" href="style.css?v=20261218d">
+  <link rel="stylesheet" href="style.css?v=20261218i">
 
   <!-- Bibliotecas Externas -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -247,10 +247,11 @@
         <!-- Chave Pix (exibida automaticamente quando Pix estiver selecionado) -->
         <div id="moradorBlocoChavePix" class="pix-box-morador" style="margin-bottom: 18px;">
           <h4 style="color: #2c3e50; margin-bottom: 6px; font-size: 15px;">💠 Chave Pix para Pagamento</h4>
-          <p id="moradorBeneficiarioPix" style="font-size: 13px; color: #555; margin-bottom: 8px;">Favorecido: Rosemeire Correa Elizeu Dutra</p>
+          <p id="moradorBeneficiarioPix" style="font-size: 13px; color: #555; margin-bottom: 8px;">Carregando dados de pagamento...</p>
+          <div id="moradorAvisoAcrescimoPix" class="pix-acrescimo-aviso-morador" style="display: none;"></div>
           <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-            <input type="text" id="moradorChavePixInput" readonly value="32999301068" style="flex: 1; font-weight: bold; background: #fff;">
-            <button type="button" class="btn-copy" onclick="copiarChavePix()">📋 Copiar Chave Pix</button>
+            <input type="text" id="moradorChavePixInput" readonly value="" placeholder="Carregando chave Pix..." style="flex: 1; font-weight: bold; background: #fff;">
+            <button type="button" id="btnCopiarChavePix" class="btn-copy" onclick="copiarChavePix()">📋 Copiar Chave Pix</button>
           </div>
         </div>
 
@@ -258,10 +259,10 @@
         <div id="moradorBlocoDinheiro" class="pix-box-morador" style="display: none; margin-bottom: 18px; border-left-color: #27ae60; background-color: #e8f8f5;">
           <h4 id="moradorTituloPresencial" style="color: #1e8449; margin-bottom: 6px; font-size: 15px;">💵 Pagamento em Dinheiro</h4>
           <p id="moradorTextoPresencial" style="font-size: 13px; color: #2c3e50; margin-bottom: 10px;">
-            Para combinar a entrega do pagamento em dinheiro, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>Otavio</strong>:
+            Para combinar a entrega do pagamento em dinheiro, clique no botão abaixo para iniciar uma conversa no WhatsApp com a <strong>Administração</strong>:
           </p>
-          <a id="btnWhatsappDinheiro" href="https://wa.me/5532999961451" target="_blank" rel="noopener noreferrer" class="btn-add" style="text-decoration: none; padding: 11px 18px; font-size: 14px;">
-            📲 Mandar mensagem para Otavio
+          <a id="btnWhatsappDinheiro" href="#" target="_blank" rel="noopener noreferrer" class="btn-add" style="text-decoration: none; padding: 11px 18px; font-size: 14px;">
+            📲 Mandar mensagem para Administração
           </a>
         </div>
 
@@ -505,6 +506,7 @@
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
         <h2 style="text-align: left; margin: 0;">Receita de Aluguéis e Condomínio</h2>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" id="btnAtalhoAcrescimoPix" class="btn-warning no-print" onclick="irParaConfigAcrescimoPix()">➕ Acréscimo Pix</button>
           <button type="button" class="btn-copy no-print" onclick="irParaReajusteValores()">📈 Reajustar Aluguel / Condomínio</button>
           <button class="btn-add no-print" onclick="adicionarLinhaUnidade()">+ Adicionar Unidade</button>
         </div>
@@ -587,14 +589,68 @@
         <button class="btn-pdf no-print" onclick="imprimirRelatorioPix()">🖨️ Imprimir / PDF da Tabela Pix</button>
       </div>
       
-      <div class="pix-config-container no-print">
-        <div style="flex: 1; min-width: 220px;">
-          <label for="chavePixGlobal">💠 Chave Pix exibida aos moradores:</label>
-          <input type="text" id="chavePixGlobal" placeholder="Ex: 32999301068" oninput="agendarSalvar()">
+      <div class="config-sec-box no-print">
+        <h4>🔒 Dados de Recebimento e Recibos (salvos somente no Supabase, fora do código público)</h4>
+        <div class="config-sec-hint">
+          Essas informações ficam protegidas por login (RLS) na tabela <code>config_mensal</code> e são usadas na tela de pagamento dos moradores, no botão de WhatsApp e nos recibos de quitação.
         </div>
-        <div style="flex: 1; min-width: 220px;">
-          <label for="beneficiarioPixGlobal">👤 Nome do Beneficiário (opcional):</label>
-          <input type="text" id="beneficiarioPixGlobal" placeholder="Ex: Rosemeire Correa Elizeu Dutra" oninput="agendarSalvar()">
+        <div id="avisoSchemaContatoSql" class="alert-box alert-warning" style="display: none; margin-bottom: 12px;">
+          ⚠️ <strong>SQL pendente para salvar Locador, CPF do Recibo e WhatsApp:</strong> Execute o arquivo <code>sql_seguranca_integridade.sql</code> no <em>SQL Editor</em> do Supabase para ativar o salvamento desses 4 campos na tabela <code>config_mensal</code>.
+        </div>
+        <div class="admin-config-grid">
+          <div>
+            <label for="chavePixGlobal">💠 Chave Pix:</label>
+            <input type="text" id="chavePixGlobal" placeholder="CPF, telefone, e-mail ou chave aleatória" oninput="agendarSalvar()">
+          </div>
+          <div>
+            <label for="beneficiarioPixGlobal">👤 Beneficiário Pix:</label>
+            <input type="text" id="beneficiarioPixGlobal" placeholder="Nome do titular da conta Pix" oninput="agendarSalvar()">
+          </div>
+          <div>
+            <label for="locadorNomeGlobal">📝 Nome do Locador (Recibo):</label>
+            <input type="text" id="locadorNomeGlobal" placeholder="Nome exibido no recibo" oninput="agendarSalvar()">
+          </div>
+          <div>
+            <label for="locadorCpfGlobal">🪪 CPF do Locador (Recibo):</label>
+            <input type="text" id="locadorCpfGlobal" placeholder="000.000.000-00" oninput="agendarSalvar()">
+          </div>
+          <div>
+            <label for="whatsappNomeGlobal">💬 Nome Contato WhatsApp:</label>
+            <input type="text" id="whatsappNomeGlobal" placeholder="Ex: Administração" oninput="agendarSalvar()">
+          </div>
+          <div>
+            <label for="whatsappNumeroGlobal">📱 Número WhatsApp (c/ 55 + DDD):</label>
+            <input type="tel" id="whatsappNumeroGlobal" placeholder="Ex: 55DDDNUMERO" oninput="agendarSalvar()">
+          </div>
+        </div>
+      </div>
+
+      <div id="cardConfigAcrescimoPix" class="pix-acrescimo-config-box no-print">
+        <h4>➕ Acréscimo para Pagamento via Pix</h4>
+        <div class="config-sec-hint" style="margin-bottom: 10px;">
+          Defina um valor adicional aplicado automaticamente sempre que o método <strong>Pix</strong> for selecionado (Parte 1 ou Parte 2 — cobrado 1x por mês). Se ficar em <strong>0,00</strong>, nenhum acréscimo é aplicado. No modo percentual (%), o cálculo incide sobre <em>Aluguel + Condomínio</em>.
+        </div>
+        <div id="avisoSchemaAcrescimoPixSql" class="alert-box alert-warning" style="display: none; margin-bottom: 10px;">
+          ⚠️ <strong>SQL pendente para salvar no Supabase:</strong> Execute o arquivo <code>sql_acrescimo_pix.sql</code> no <em>SQL Editor</em> do Supabase para ativar o salvamento na nuvem e a proteção automática no servidor (evita que o morador altere o acréscimo).
+        </div>
+        <div class="pix-acrescimo-grid">
+          <div style="min-width: 175px;">
+            <label for="acrescimoPixTipoGlobal" style="display: block; font-size: 12px; font-weight: bold; color: #5d4037; margin-bottom: 4px;">Tipo de Acréscimo:</label>
+            <select id="acrescimoPixTipoGlobal" onchange="atualizarPreviewAcrescimoPixAdmin(); agendarSalvar();">
+              <option value="fixo">Valor fixo (R$)</option>
+              <option value="percentual">Percentual (%)</option>
+            </select>
+          </div>
+          <div style="min-width: 165px;">
+            <label for="acrescimoPixValorGlobal" style="display: block; font-size: 12px; font-weight: bold; color: #5d4037; margin-bottom: 4px;">Valor do Acréscimo:</label>
+            <input type="number" step="0.01" min="0" id="acrescimoPixValorGlobal" placeholder="Ex: 5.00" oninput="atualizarPreviewAcrescimoPixAdmin(); agendarSalvar();">
+          </div>
+          <div id="acrescimoPixPreviewAdmin" class="pix-acrescimo-preview is-off">
+            Desativado (0,00 = sem acréscimo para Pix)
+          </div>
+          <button type="button" id="btnSalvarAcrescimoPix" class="btn-add" style="padding: 10px 16px; white-space: nowrap;" onclick="salvarConfigAcrescimoPixAdmin()">
+            💾 Salvar Acréscimo Pix
+          </button>
         </div>
       </div>
 
@@ -607,7 +663,7 @@
             <th style="width: 110px;">Valor Pix</th>
             <th>Comprovante Anexado</th>
             <th>Identificação do Comprovante</th>
-            <th class="no-print" style="width: 170px;">Conferência</th>
+            <th class="no-print" style="width: 215px;">Conferência</th>
           </tr>
         </thead>
         <tbody id="tabelaCorpoComprovantes"></tbody>
@@ -1022,11 +1078,11 @@
               </div>
               <div class="form-group" style="flex: 1.6; min-width: 155px;">
                 <label for="conviteMorador">Nome do Morador Responsável:</label>
-                <input type="text" id="conviteMorador" placeholder="Ex: Stanley" required>
+                <input type="text" id="conviteMorador" placeholder="Ex: Nome do Inquilino" required>
               </div>
               <div class="form-group" style="flex: 1.3; min-width: 145px;">
                 <label for="conviteCelular">📱 Celular / WhatsApp:</label>
-                <input type="tel" id="conviteCelular" placeholder="Ex: (32) 99999-8888">
+                <input type="tel" id="conviteCelular" placeholder="Ex: (DD) 90000-0000">
               </div>
             </div>
 
@@ -1055,6 +1111,11 @@
             <div class="soma-convite-box">
               <span>Total Mensal (Aluguel + Condomínio):</span>
               <strong id="conviteSomaPreview">R$ 0,00</strong>
+            </div>
+
+            <div class="form-group" style="margin-top: 10px;">
+              <label for="conviteDiasExpiracao">⏳ Validade do Link de Convite (dias):</label>
+              <input type="number" id="conviteDiasExpiracao" min="1" max="90" value="7" style="max-width: 140px;">
             </div>
 
             <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: normal; margin: 12px 0; cursor: pointer;">
@@ -1207,8 +1268,9 @@
             <th>Morador</th>
             <th>Celular / WhatsApp</th>
             <th>Aluguel + Condomínio = Total</th>
+            <th>Validade</th>
             <th>Status do Link</th>
-            <th style="width: 245px;">Ações</th>
+            <th style="width: 265px;">Ações</th>
           </tr>
         </thead>
         <tbody id="tabelaCorpoConvites"></tbody>
@@ -1676,8 +1738,8 @@
   <!-- CONTAINER DE NOTIFICAÇÕES TOAST -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="config.js?v=20261218d"></script>
-  <script src="script.js?v=20261218d"></script>
+  <script src="config.js?v=20261218i"></script>
+  <script src="script.js?v=20261218i"></script>
 
 </body>
 </html>

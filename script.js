@@ -3,13 +3,39 @@ const nomesMeses = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
 ];
 
-const ADMIN_PADRAO_NOME = "Otavio Pereira Tristão";
-const ADMIN_PADRAO_CPF = "098.999.226-84";
+// Dados pessoais/financeiros carregados exclusivamente do Supabase (config_mensal) após login
+let locadorNomeAtualGlobal = "";
+let locadorCpfAtualGlobal = "";
+let whatsappNomeAtualGlobal = "Administração";
+let whatsappNumeroAtualGlobal = "";
+let schemaConfigContatoDisponivel = false;
+let schemaEnviadoEmDisponivel = false;
+let schemaConviteExpiraDisponivel = false;
 
-const PIX_PADRAO_CHAVE = "32999301068";
-const PIX_PADRAO_BENEFICIARIO = "Rosemeire Correa Elizeu Dutra";
-const WHATSAPP_DINHEIRO_NOME = "Otavio";
-const WHATSAPP_DINHEIRO_NUMERO = "5532999961451";
+// Configuração de acréscimo automático para pagamento via Pix
+const CHAVE_LOCAL_ACRESCIMO_PIX = 'clemenceau_acrescimo_pix_v1';
+let acrescimoPixTipoGlobal = 'fixo'; // 'fixo' (R$) ou 'percentual' (%)
+let acrescimoPixValorGlobal = 0;
+let schemaAcrescimoPixConfigDisponivel = false;
+let schemaAcrescimoPixUnidadeDisponivel = false;
+(() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CHAVE_LOCAL_ACRESCIMO_PIX) || 'null');
+    if (raw && typeof raw === 'object') {
+      acrescimoPixTipoGlobal = String(raw.tipo || 'fixo').toLowerCase() === 'percentual' ? 'percentual' : 'fixo';
+      acrescimoPixValorGlobal = Math.max(parseFloat(raw.valor) || 0, 0);
+    }
+  } catch (e) {}
+})();
+
+// Controle de integridade / concorrência do salvamento incremental
+let salvandoEstadoAgora = false;
+let reexecutarSalvarAposAtual = false;
+let temAlteracoesPendentesSalvar = false;
+let idsUnidadesExcluidas = new Set();
+let idsGastosExcluidos = new Set();
+let idsContasExcluidos = new Set();
+let arquivosComprovantesPendentesRemocao = new Set();
 
 // Limites de tamanho para upload de comprovantes
 const MAX_TAMANHO_PDF_MB = 2;              // Máximo permitido para PDFs (2 MB)
@@ -50,8 +76,8 @@ let schemaMultaAtrasoDisponivel = false;
 let schemaConfigVencimentoDisponivel = false;
 let schemaVigenciaMultaDisponivel = false;
 let listaCobrancasCache = [];
-let chavePixAtualGlobal = PIX_PADRAO_CHAVE;
-let beneficiarioPixAtualGlobal = PIX_PADRAO_BENEFICIARIO;
+let chavePixAtualGlobal = "";
+let beneficiarioPixAtualGlobal = "";
 let modalAvisoVencimentoJaExibidoNaSessao = false;
 let mesUrgenteAvisoModal = null;
 let cobrancaModalAtual = null;
@@ -107,9 +133,9 @@ let listaPerfisCache = [];
 let ultimoConviteGerado = null;
 let ultimaOcorrenciaRegistrada = null;
 let configReciboAtual = {
-  locador: ADMIN_PADRAO_NOME,
-  cpf: ADMIN_PADRAO_CPF,
-  beneficiarioPix: PIX_PADRAO_BENEFICIARIO
+  locador: "Administração",
+  cpf: "",
+  beneficiarioPix: ""
 };
 
 // =====================================================================
@@ -124,6 +150,291 @@ function escapeHtml(texto) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+function escapeJsAttr(texto) {
+  const safe = String(texto ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/</g, '\\x3c')
+    .replace(/>/g, '\\x3e');
+  return escapeHtml(safe);
+}
+
+function extrairDataIsoSP(timestampIso) {
+  if (!timestampIso) return '';
+  const dt = new Date(timestampIso);
+  if (isNaN(dt.getTime())) return '';
+  try {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric', month: '2-digit', day: '2-digit'
+    });
+    const parts = fmt.formatToParts(dt);
+    const ano = parts.find(p => p.type === 'year').value;
+    const mes = parts.find(p => p.type === 'month').value;
+    const dia = parts.find(p => p.type === 'day').value;
+    return `${ano}-${mes}-${dia}`;
+  } catch (e) {
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+}
+
+function aplicarConfigGlobalDoBanco(cfgGlobal = {}, cfgMes = {}) {
+  const temContato = ('locador_nome' in cfgGlobal) || ('locador_nome' in cfgMes) || ('whatsapp_numero' in cfgGlobal) || ('whatsapp_numero' in cfgMes);
+  if (temContato) {
+    schemaConfigContatoDisponivel = true;
+  }
+
+  chavePixAtualGlobal = cfgMes.chave_pix || cfgGlobal.chave_pix || "";
+  beneficiarioPixAtualGlobal = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || "";
+  locadorNomeAtualGlobal = cfgGlobal.locador_nome || cfgMes.locador_nome || "";
+  locadorCpfAtualGlobal = formatarCpfBR(cfgGlobal.locador_cpf || cfgMes.locador_cpf || "");
+  whatsappNomeAtualGlobal = cfgGlobal.whatsapp_nome || cfgMes.whatsapp_nome || "Administração";
+  whatsappNumeroAtualGlobal = limparNumeroTelefone(cfgGlobal.whatsapp_numero || cfgMes.whatsapp_numero || "");
+
+  configReciboAtual = {
+    locador: locadorNomeAtualGlobal || 'Administração',
+    cpf: locadorCpfAtualGlobal,
+    beneficiarioPix: beneficiarioPixAtualGlobal
+  };
+
+  atualizarConfigAcrescimoPixAPartirBanco(cfgGlobal, cfgMes);
+}
+
+function usaMetodoPix(modo1, modo2) {
+  return String(modo1 || '').trim().toLowerCase() === 'pix' ||
+         String(modo2 || '').trim().toLowerCase() === 'pix';
+}
+
+function calcularAcrescimoPix(baseValor, tipo = acrescimoPixTipoGlobal, valorCfg = acrescimoPixValorGlobal) {
+  const val = Math.max(parseFloat(valorCfg) || 0, 0);
+  const base = Math.max(parseFloat(baseValor) || 0, 0);
+  if (val <= 0) return 0;
+  if (String(tipo || 'fixo').trim().toLowerCase() === 'percentual') {
+    return Math.round(base * (val / 100) * 100) / 100;
+  }
+  return Math.round(val * 100) / 100;
+}
+
+function formatarRegraAcrescimoPix(tipo = acrescimoPixTipoGlobal, valorCfg = acrescimoPixValorGlobal) {
+  const val = Math.max(parseFloat(valorCfg) || 0, 0);
+  if (val <= 0) return '';
+  if (String(tipo || 'fixo').trim().toLowerCase() === 'percentual') {
+    return `+ ${val.toFixed(2).replace('.', ',')}%`;
+  }
+  return `+ ${formatarMoeda(val)}`;
+}
+
+function atualizarConfigAcrescimoPixAPartirBanco(cfgGlobal = {}, cfgMes = {}) {
+  const temColuna = ('acrescimo_pix_valor' in cfgGlobal) ||
+                    ('acrescimo_pix_valor' in cfgMes) ||
+                    ('acrescimo_pix_tipo' in cfgGlobal) ||
+                    ('acrescimo_pix_tipo' in cfgMes);
+
+  if (temColuna) {
+    schemaAcrescimoPixConfigDisponivel = true;
+    const fonte = ('acrescimo_pix_valor' in cfgGlobal || 'acrescimo_pix_tipo' in cfgGlobal) ? cfgGlobal : cfgMes;
+    const tipoBanco = String(fonte.acrescimo_pix_tipo || 'fixo').trim().toLowerCase();
+    acrescimoPixTipoGlobal = tipoBanco === 'percentual' ? 'percentual' : 'fixo';
+    acrescimoPixValorGlobal = Math.max(parseFloat(fonte.acrescimo_pix_valor) || 0, 0);
+    try {
+      localStorage.setItem(CHAVE_LOCAL_ACRESCIMO_PIX, JSON.stringify({
+        tipo: acrescimoPixTipoGlobal,
+        valor: acrescimoPixValorGlobal
+      }));
+    } catch (e) {}
+  }
+
+  const elAviso = document.getElementById('avisoSchemaAcrescimoPixSql');
+  if (elAviso) {
+    elAviso.style.display = schemaAcrescimoPixConfigDisponivel ? 'none' : 'block';
+  }
+
+  const elTipo = document.getElementById('acrescimoPixTipoGlobal');
+  const elVal = document.getElementById('acrescimoPixValorGlobal');
+  if (elTipo && document.activeElement !== elTipo) {
+    elTipo.value = acrescimoPixTipoGlobal;
+  }
+  if (elVal && document.activeElement !== elVal) {
+    elVal.value = acrescimoPixValorGlobal > 0 ? acrescimoPixValorGlobal.toFixed(2) : '';
+  }
+
+  atualizarPreviewAcrescimoPixAdmin();
+}
+
+function atualizarPreviewAcrescimoPixAdmin() {
+  const elTipo = document.getElementById('acrescimoPixTipoGlobal');
+  const elVal = document.getElementById('acrescimoPixValorGlobal');
+  const elPrev = document.getElementById('acrescimoPixPreviewAdmin');
+  const elAtalho = document.getElementById('btnAtalhoAcrescimoPix');
+
+  const tipo = String(elTipo?.value || acrescimoPixTipoGlobal || 'fixo').toLowerCase() === 'percentual'
+    ? 'percentual'
+    : 'fixo';
+  const rawVal = elVal ? elVal.value : String(acrescimoPixValorGlobal || '');
+  const val = Math.max(parseFloat(rawVal) || 0, 0);
+
+  if (elPrev) {
+    if (val <= 0) {
+      elPrev.className = 'pix-acrescimo-preview is-off';
+      elPrev.textContent = 'Desativado (0,00 = sem acréscimo para Pix)';
+    } else {
+      const exemploBase = 1500;
+      const exemploAcresc = calcularAcrescimoPix(exemploBase, tipo, val);
+      const exemploTotal = exemploBase + exemploAcresc;
+      elPrev.className = 'pix-acrescimo-preview is-ativo';
+      if (tipo === 'percentual') {
+        elPrev.textContent = `Ativo: + ${val.toFixed(2).replace('.', ',')}% sobre Aluguel + Condomínio (ex.: ${formatarMoeda(exemploBase)} → ${formatarMoeda(exemploTotal)})`;
+      } else {
+        elPrev.textContent = `Ativo: + ${formatarMoeda(val)} quando o método for Pix (ex.: ${formatarMoeda(exemploBase)} → ${formatarMoeda(exemploTotal)})`;
+      }
+    }
+  }
+
+  if (elAtalho) {
+    elAtalho.textContent = val > 0
+      ? `➕ Acréscimo Pix (${formatarRegraAcrescimoPix(tipo, val)})`
+      : '➕ Acréscimo Pix';
+  }
+}
+
+function irParaConfigAcrescimoPix() {
+  const btnComp = document.getElementById('tabBtnComprovantes');
+  if (btnComp) {
+    abrirAba('abaComprovantes', btnComp);
+  }
+  const card = document.getElementById('cardConfigAcrescimoPix');
+  if (card) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  const inp = document.getElementById('acrescimoPixValorGlobal');
+  if (inp) {
+    setTimeout(() => inp.focus(), 250);
+  }
+}
+
+async function salvarConfigAcrescimoPixAdmin() {
+  const elTipo = document.getElementById('acrescimoPixTipoGlobal');
+  const elVal = document.getElementById('acrescimoPixValorGlobal');
+  const btn = document.getElementById('btnSalvarAcrescimoPix');
+
+  const tipo = String(elTipo?.value || 'fixo').toLowerCase() === 'percentual' ? 'percentual' : 'fixo';
+  const valor = Math.round(Math.max(parseFloat(elVal?.value) || 0, 0) * 100) / 100;
+
+  if (elVal) elVal.value = valor > 0 ? valor.toFixed(2) : '';
+  acrescimoPixTipoGlobal = tipo;
+  acrescimoPixValorGlobal = valor;
+  try {
+    localStorage.setItem(CHAVE_LOCAL_ACRESCIMO_PIX, JSON.stringify({ tipo, valor }));
+  } catch (e) {}
+  atualizarPreviewAcrescimoPixAdmin();
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Salvando...';
+  }
+
+  try {
+    if (schemaAcrescimoPixConfigDisponivel) {
+      const payload = {
+        acrescimo_pix_tipo: tipo,
+        acrescimo_pix_valor: valor
+      };
+
+      const { data: updGlobal, error: errGlob } = await supabaseClient
+        .from('config_mensal')
+        .update(payload)
+        .eq('chave_mes', 'global')
+        .select('chave_mes');
+      if (errGlob) throw errGlob;
+
+      if (!updGlobal || updGlobal.length === 0) {
+        const { error: errUps } = await supabaseClient
+          .from('config_mensal')
+          .upsert({ chave_mes: 'global', ...payload }, { onConflict: 'chave_mes' });
+        if (errUps) throw errUps;
+      }
+
+      const chaveAtual = ObterChaveAtual();
+      if (chaveAtual && chaveAtual !== 'global') {
+        await supabaseClient
+          .from('config_mensal')
+          .update(payload)
+          .eq('chave_mes', chaveAtual);
+      }
+
+      await sincronizarMultasAtrasoNoBanco(null);
+
+      const resumo = valor > 0
+        ? `✅ Acréscimo Pix salvo (${formatarRegraAcrescimoPix(tipo, valor)})! Unidades em aberto com Pix foram atualizadas.`
+        : '✅ Acréscimo Pix desativado (0,00) e salvo no Supabase!';
+      mostrarToast(resumo, 'success', 4800);
+    } else {
+      mostrarToast('⚠️ Acréscimo Pix salvo apenas neste navegador. Execute sql_acrescimo_pix.sql no SQL Editor do Supabase para salvar na nuvem e travar no servidor.', 'warning', 6000);
+    }
+
+    await carregarData();
+    await carregarCobrancasAdmin();
+  } catch (err) {
+    mostrarToast('Erro ao salvar acréscimo Pix: ' + err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '💾 Salvar Acréscimo Pix';
+    }
+  }
+}
+
+function atualizarBadgeAcrescimoPixLinha(tr, acrescimoPix, pago = false) {
+  if (!tr) return;
+  const totalTd = tr.querySelector('.valor-total')?.closest('td');
+  if (!totalTd) return;
+  let badge = totalTd.querySelector('.badge-acrescimo-pix-mini');
+  const val = Math.round((parseFloat(acrescimoPix) || 0) * 100) / 100;
+  if (val > 0) {
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.className = 'badge-acrescimo-pix-mini';
+      totalTd.appendChild(badge);
+    }
+    const pref = pago ? 'Pix pago' : '+ Acrésc. Pix';
+    badge.title = 'Acréscimo automático aplicado por pagamento via Pix';
+    badge.textContent = `${pref}: ${formatarMoeda(val)}`;
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+function montarDetalheValoresMoradorHtml(u, infoAtraso, acrescimoPixExibir) {
+  const valAluguel = parseFloat(u.valor_aluguel) || 0;
+  const valCond = parseFloat(u.valor_condominio) || 0;
+  const valMulta = parseFloat(u.valor_multa) || 0;
+  const valMultaAtraso = u.pago ? (parseFloat(u.multa_atraso) || 0) : infoAtraso.multaAtraso;
+  const partesDetalhe = [];
+  if (valAluguel > 0 || valCond > 0) {
+    partesDetalhe.push(`Aluguel: ${formatarMoeda(valAluguel)}`);
+    partesDetalhe.push(`Condomínio: ${formatarMoeda(valCond)}`);
+  } else if (infoAtraso.baseValor > 0) {
+    partesDetalhe.push(`Base: ${formatarMoeda(infoAtraso.baseValor)}`);
+  }
+  if (valMulta > 0) {
+    partesDetalhe.push(`<strong style="color:#c0392b;">Multas/Encargos: ${formatarMoeda(valMulta)}</strong>`);
+  }
+  if (valMultaAtraso > 0) {
+    const pctTxt = (u.pago ? (parseFloat(u.pct_multa_atraso) || 0) : infoAtraso.pctMulta);
+    const diasTxt = (u.pago ? (parseInt(u.dias_atraso, 10) || 0) : infoAtraso.diasAtraso);
+    partesDetalhe.push(`<strong style="color:#922b21;">Multa atraso (${pctTxt}%${diasTxt > 0 ? ' • ' + diasTxt + 'd' : ''}): ${formatarMoeda(valMultaAtraso)}</strong>`);
+  }
+  if (acrescimoPixExibir > 0) {
+    partesDetalhe.push(`<strong style="color:#9c640c;">Acréscimo Pix: ${formatarMoeda(acrescimoPixExibir)}</strong>`);
+  }
+  if (!u.pago) {
+    partesDetalhe.push(`<span style="color:#555;">Venc.: ${infoAtraso.dataVencBR}</span>`);
+  }
+  return partesDetalhe.join(' + ');
 }
 
 function formatarMoeda(valor) {
@@ -464,7 +775,9 @@ async function abrirTelaConvite(token) {
     if (error) throw error;
 
     if (!data || !data.valido) {
-      erroBox.textContent = (data && data.erro) ? data.erro : 'Link de convite inválido ou expirado.';
+      erroBox.textContent = (data && data.erro)
+        ? data.erro
+        : (data && data.expirado ? 'Este link de convite expirou. Solicite um novo link à administração.' : 'Link de convite inválido ou expirado.');
       erroBox.style.display = 'block';
       return;
     }
@@ -630,7 +943,7 @@ async function carregarPerfilERedirecionar(user) {
     inicializarSelectsOcorrenciaMesAno();
     const campoDataOcorr = document.getElementById('ocorrData');
     if (campoDataOcorr && !campoDataOcorr.value) {
-      campoDataOcorr.value = new Date().toISOString().split('T')[0];
+      campoDataOcorr.value = obterDataHojeSP().iso;
     }
     sincronizarMesCobrancaOcorrencia();
     await carregarListaPerfis();
@@ -985,23 +1298,26 @@ async function carregarDadosMorador() {
   const cfgGlobal = (configs || []).find(c => c.chave_mes === 'global') || {};
   const cfgMes = (configs || []).find(c => c.chave_mes === chaveMes) || {};
   atualizarConfigVencimentoAPartirBanco(cfgGlobal, cfgMes);
-  const chavePix = cfgMes.chave_pix || cfgGlobal.chave_pix || PIX_PADRAO_CHAVE;
-  const beneficiarioPix = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || PIX_PADRAO_BENEFICIARIO;
-  chavePixAtualGlobal = chavePix;
-  beneficiarioPixAtualGlobal = beneficiarioPix;
+  aplicarConfigGlobalDoBanco(cfgGlobal, cfgMes);
+  const chavePix = chavePixAtualGlobal;
+  const beneficiarioPix = beneficiarioPixAtualGlobal;
   const cpfDono = cfgGlobal.cpf_dono || cfgMes.cpf_dono || '';
-  configReciboAtual = {
-    locador: ADMIN_PADRAO_NOME,
-    cpf: ADMIN_PADRAO_CPF,
-    beneficiarioPix: beneficiarioPix
-  };
 
   const inputChave = document.getElementById('moradorChavePixInput');
   const txtBenef = document.getElementById('moradorBeneficiarioPix');
-  inputChave.value = chavePix;
-  txtBenef.textContent = beneficiarioPix
-    ? `Favorecido: ${beneficiarioPix}`
-    : 'Copie a chave abaixo para realizar o pagamento no aplicativo do seu banco:';
+  const btnCopiarPix = document.getElementById('btnCopiarChavePix');
+  if (chavePix) {
+    inputChave.value = chavePix;
+    txtBenef.textContent = beneficiarioPix
+      ? `Favorecido: ${beneficiarioPix}`
+      : 'Copie a chave abaixo para realizar o pagamento no aplicativo do seu banco:';
+    if (btnCopiarPix) btnCopiarPix.disabled = false;
+  } else {
+    inputChave.value = '';
+    inputChave.placeholder = 'Chave Pix ainda não configurada';
+    txtBenef.textContent = 'A administração ainda não configurou a chave Pix neste painel.';
+    if (btnCopiarPix) btnCopiarPix.disabled = true;
+  }
 
   const u = (unidades && unidades.length > 0) ? unidades[0] : null;
   const inscricaoAtual = (u && u.inscricao_iptu) ? u.inscricao_iptu : (perfilAtual.inscricao_iptu || '');
@@ -1024,6 +1340,8 @@ async function carregarDadosMorador() {
   }
 
   if ('multa_atraso' in u) schemaMultaAtrasoDisponivel = true;
+  if ('enviado_em' in u) schemaEnviadoEmDisponivel = true;
+  if ('acrescimo_pix' in u) schemaAcrescimoPixUnidadeDisponivel = true;
   const infoAtraso = calcularMultaAtrasoUnidade(u, chaveMes, configVencimentoAtual);
   dadosUnidadeMoradorAtual = u;
   dadosUnidadeMoradorAtual._infoAtraso = infoAtraso;
@@ -1041,33 +1359,18 @@ async function carregarDadosMorador() {
   const valCond = parseFloat(u.valor_condominio) || 0;
   const valMulta = parseFloat(u.valor_multa) || 0;
   const valMultaAtraso = u.pago ? (parseFloat(u.multa_atraso) || 0) : infoAtraso.multaAtraso;
+  const valAcrescimoPix = (u.pago || u.status_pix === 'em_analise')
+    ? (parseFloat(u.acrescimo_pix) || 0)
+    : infoAtraso.acrescimoPix;
   const valTotal = u.pago
-    ? (parseFloat(u.valor) || (valAluguel + valCond + valMulta + valMultaAtraso))
+    ? (parseFloat(u.valor) || (valAluguel + valCond + valMulta + valMultaAtraso + valAcrescimoPix))
     : infoAtraso.totalAtualizado;
   const v1 = parseFloat(u.valor1) || 0;
   const v2 = parseFloat(u.valor2) || 0;
 
   document.getElementById('moradorValorTotal').textContent = formatarMoeda(valTotal);
   const detalheEl = document.getElementById('moradorDetalheAluguelCond');
-  const partesDetalhe = [];
-  if (valAluguel > 0 || valCond > 0) {
-    partesDetalhe.push(`Aluguel: ${formatarMoeda(valAluguel)}`);
-    partesDetalhe.push(`Condomínio: ${formatarMoeda(valCond)}`);
-  } else if (infoAtraso.baseValor > 0) {
-    partesDetalhe.push(`Base: ${formatarMoeda(infoAtraso.baseValor)}`);
-  }
-  if (valMulta > 0) {
-    partesDetalhe.push(`<strong style="color:#c0392b;">Multas/Encargos: ${formatarMoeda(valMulta)}</strong>`);
-  }
-  if (valMultaAtraso > 0) {
-    const pctTxt = (u.pago ? (parseFloat(u.pct_multa_atraso) || 0) : infoAtraso.pctMulta);
-    const diasTxt = (u.pago ? (parseInt(u.dias_atraso, 10) || 0) : infoAtraso.diasAtraso);
-    partesDetalhe.push(`<strong style="color:#922b21;">Multa atraso (${pctTxt}%${diasTxt > 0 ? ' • ' + diasTxt + 'd' : ''}): ${formatarMoeda(valMultaAtraso)}</strong>`);
-  }
-  if (!u.pago) {
-    partesDetalhe.push(`<span style="color:#555;">Venc.: ${infoAtraso.dataVencBR}</span>`);
-  }
-  detalheEl.innerHTML = partesDetalhe.join(' + ');
+  detalheEl.innerHTML = montarDetalheValoresMoradorHtml(u, infoAtraso, valAcrescimoPix);
 
   document.getElementById('moradorValorInformado').textContent = formatarMoeda(v1 + v2);
   document.getElementById('moradorDataPagto').textContent = formatarDataBR(u.data_pagto);
@@ -1091,12 +1394,12 @@ async function carregarDadosMorador() {
 
   document.getElementById('moradorModo1').value = modo1Atual;
   document.getElementById('moradorModo2').value = modo2Atual;
-  const valor1Exibir = (!u.pago && u.status_pix !== 'em_analise' && v2 === 0 && valMultaAtraso > 0)
+  const valor1Exibir = (!u.pago && u.status_pix !== 'em_analise' && v2 === 0 && (valMultaAtraso > 0 || valAcrescimoPix > 0))
     ? valTotal.toFixed(2)
     : (u.valor1 || valTotal || '');
   document.getElementById('moradorValor1').value = valor1Exibir;
   document.getElementById('moradorValor2').value = u.valor2 || '';
-  document.getElementById('moradorDataInput').value = u.data_pagto || new Date().toISOString().split('T')[0];
+  document.getElementById('moradorDataInput').value = u.data_pagto || obterDataHojeSP().iso;
   limparDropzone('moradorArquivo1');
   limparDropzone('moradorArquivo2');
   const stArq1 = document.getElementById('moradorStatusArquivo1');
@@ -1118,20 +1421,21 @@ async function carregarDadosMorador() {
     blocoPago.style.display = 'none';
     if (avisoAguardando) avisoAguardando.style.display = 'block';
     blocoUpload.style.display = 'block';
-    atualizarVisibilidadePixMorador();
+    atualizarVisibilidadePixMorador(false);
   } else {
     badge.className = 'badge-grande badge-pendente';
     badge.textContent = '🔴 Pendente';
     blocoPago.style.display = 'none';
     if (avisoAguardando) avisoAguardando.style.display = 'none';
     blocoUpload.style.display = 'block';
-    atualizarVisibilidadePixMorador();
+    const mudouPadraoParaPix = !usaMetodoPix(u.modo1, u.modo2) && usaMetodoPix(modo1Atual, modo2Atual) && v2 === 0;
+    atualizarVisibilidadePixMorador(mudouPadraoParaPix);
   }
 
   const prev1 = document.getElementById('moradorPreview1');
   if (u.comprovante_url1) {
     prev1.innerHTML = `<span style="color:#27ae60; font-weight:bold;">✅ Comprovante 1 já enviado</span> — 
-      <a href="#" onclick="visualizarArquivoStorage('${escapeHtml(u.comprovante_url1)}', 'Comprovante Parte 1'); return false;">Visualizar arquivo</a>`;
+      <a href="#" onclick="visualizarArquivoStorage('${escapeJsAttr(u.comprovante_url1)}', 'Comprovante Parte 1'); return false;">Visualizar arquivo</a>`;
   } else {
     prev1.innerHTML = '<span style="color:#7f8c8d;">Nenhum arquivo enviado ainda.</span>';
   }
@@ -1139,13 +1443,13 @@ async function carregarDadosMorador() {
   const prev2 = document.getElementById('moradorPreview2');
   if (u.comprovante_url2) {
     prev2.innerHTML = `<span style="color:#27ae60; font-weight:bold;">✅ Comprovante 2 já enviado</span> — 
-      <a href="#" onclick="visualizarArquivoStorage('${escapeHtml(u.comprovante_url2)}', 'Comprovante Parte 2'); return false;">Visualizar arquivo</a>`;
+      <a href="#" onclick="visualizarArquivoStorage('${escapeJsAttr(u.comprovante_url2)}', 'Comprovante Parte 2'); return false;">Visualizar arquivo</a>`;
   } else {
     prev2.innerHTML = '';
   }
 }
 
-function atualizarVisibilidadePixMorador() {
+function atualizarVisibilidadePixMorador(atualizarValores = true) {
   const modo1 = document.getElementById('moradorModo1')?.value || 'Pix';
   const modo2 = document.getElementById('moradorModo2')?.value || '';
 
@@ -1154,17 +1458,61 @@ function atualizarVisibilidadePixMorador() {
   const boxComp2 = document.getElementById('moradorBoxComprovante2');
   const blocoChave = document.getElementById('moradorBlocoChavePix');
   const blocoDinheiro = document.getElementById('moradorBlocoDinheiro');
+  const avisoAcresc = document.getElementById('moradorAvisoAcrescimoPix');
   const btnEnviar = document.getElementById('btnEnviarComprovante');
 
   const isPix1 = (modo1 === 'Pix');
   const isPix2 = (modo2 === 'Pix');
+  const usaPix = isPix1 || isPix2;
   const isPresencial1 = (modo1 === 'Dinheiro' || modo1 === 'Cheque');
   const isPresencial2 = (modo2 === 'Dinheiro' || modo2 === 'Cheque');
 
   if (boxComp1) boxComp1.style.display = isPix1 ? 'block' : 'none';
   if (boxValor2) boxValor2.style.display = modo2 ? 'block' : 'none';
   if (boxComp2) boxComp2.style.display = isPix2 ? 'block' : 'none';
-  if (blocoChave) blocoChave.style.display = (isPix1 || isPix2) ? 'block' : 'none';
+  if (blocoChave) blocoChave.style.display = usaPix ? 'block' : 'none';
+
+  // Atualiza prévia do acréscimo Pix e total a pagar em tempo real
+  if (dadosUnidadeMoradorAtual && !dadosUnidadeMoradorAtual.pago) {
+    const u = dadosUnidadeMoradorAtual;
+    const info = u._infoAtraso || calcularMultaAtrasoUnidade(u, u.chave_mes, configVencimentoAtual);
+    const manterSalvo = !atualizarValores && u.status_pix === 'em_analise';
+    const acrescimoAplicado = manterSalvo
+      ? (parseFloat(u.acrescimo_pix) || 0)
+      : (usaPix ? calcularAcrescimoPix(info.baseValor) : 0);
+    const totalComModo = Math.round((info.baseValor + info.multasManuais + info.multaAtraso + acrescimoAplicado) * 100) / 100;
+
+    if (atualizarValores || !manterSalvo) {
+      const elTotal = document.getElementById('moradorValorTotal');
+      const elDetalhe = document.getElementById('moradorDetalheAluguelCond');
+      if (elTotal) elTotal.textContent = formatarMoeda(totalComModo);
+      if (elDetalhe) elDetalhe.innerHTML = montarDetalheValoresMoradorHtml(u, info, acrescimoAplicado);
+    }
+
+    if (atualizarValores) {
+      const inV1 = document.getElementById('moradorValor1');
+      const inV2 = document.getElementById('moradorValor2');
+      const v2Atual = modo2 ? (parseFloat(inV2?.value) || 0) : 0;
+      if (inV1 && !modo2 && v2Atual === 0 && totalComModo > 0) {
+        inV1.value = totalComModo.toFixed(2);
+      }
+    }
+
+    if (avisoAcresc) {
+      if (usaPix && acrescimoAplicado > 0) {
+        const detalheRegra = (!manterSalvo && acrescimoPixTipoGlobal === 'percentual' && acrescimoPixValorGlobal > 0)
+          ? ` (${acrescimoPixValorGlobal.toFixed(2).replace('.', ',')}% sobre ${formatarMoeda(info.baseValor)})`
+          : '';
+        avisoAcresc.innerHTML = `➕ <strong>Acréscimo para pagamento via Pix:</strong> + ${formatarMoeda(acrescimoAplicado)}${detalheRegra} — <strong>Total com Pix: ${formatarMoeda(totalComModo)}</strong>.`;
+        avisoAcresc.style.display = 'block';
+      } else {
+        avisoAcresc.style.display = 'none';
+      }
+    }
+  } else if (avisoAcresc) {
+    avisoAcresc.style.display = 'none';
+  }
+
   if (blocoDinheiro) {
     blocoDinheiro.style.display = (isPresencial1 || isPresencial2) ? 'block' : 'none';
     if (isPresencial1 || isPresencial2) {
@@ -1173,7 +1521,7 @@ function atualizarVisibilidadePixMorador() {
   }
 
   if (btnEnviar) {
-    if (isPix1 || isPix2) {
+    if (usaPix) {
       btnEnviar.textContent = '📤 Enviar Comprovante Pix para Conferência';
     } else if (modo2 && modo2 !== modo1) {
       btnEnviar.textContent = `📤 Informar Pagamento (${modo1} + ${modo2}) para Conferência`;
@@ -1202,21 +1550,24 @@ function atualizarLinkWhatsappDinheiro() {
   if (modo1 === 'Cheque') valorCheque += v1;
   if (modo2 === 'Cheque') valorCheque += v2;
 
+  const nomeContato = escapeHtml(whatsappNomeAtualGlobal || 'Administração');
+  const nomeContatoTexto = whatsappNomeAtualGlobal || 'Administração';
   const tituloEl = document.getElementById('moradorTituloPresencial');
   const textoEl = document.getElementById('moradorTextoPresencial');
 
   if (tituloEl && textoEl) {
     if (temDinheiro && temCheque) {
       tituloEl.textContent = '💵🧾 Pagamento em Dinheiro e Cheque';
-      textoEl.innerHTML = `Para combinar a entrega do pagamento em dinheiro e cheque, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${WHATSAPP_DINHEIRO_NOME}</strong>:`;
+      textoEl.innerHTML = `Para combinar a entrega do pagamento em dinheiro e cheque, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${nomeContato}</strong>:`;
     } else if (temCheque) {
       tituloEl.textContent = '🧾 Pagamento em Cheque';
-      textoEl.innerHTML = `Para combinar a entrega do pagamento em cheque, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${WHATSAPP_DINHEIRO_NOME}</strong>:`;
+      textoEl.innerHTML = `Para combinar a entrega do pagamento em cheque, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${nomeContato}</strong>:`;
     } else {
       tituloEl.textContent = '💵 Pagamento em Dinheiro';
-      textoEl.innerHTML = `Para combinar a entrega do pagamento em dinheiro, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${WHATSAPP_DINHEIRO_NOME}</strong>:`;
+      textoEl.innerHTML = `Para combinar a entrega do pagamento em dinheiro, clique no botão abaixo para iniciar uma conversa no WhatsApp com <strong>${nomeContato}</strong>:`;
     }
   }
+  linkEl.textContent = `📲 Mandar mensagem para ${nomeContatoTexto}`;
 
   const mesIndex = document.getElementById('moradorMesSelect')?.value;
   const ano = document.getElementById('moradorAnoSelect')?.value || '';
@@ -1225,7 +1576,7 @@ function atualizarLinkWhatsappDinheiro() {
   const apt = dadosUnidadeMoradorAtual?.apt || perfilAtual?.apt || '';
   const morador = dadosUnidadeMoradorAtual?.morador || perfilAtual?.morador || '';
 
-  const saudacao = `Olá ${WHATSAPP_DINHEIRO_NOME}!`;
+  const saudacao = `Olá ${nomeContatoTexto}!`;
   const ident = morador ? ` Sou ${morador} da unidade ${apt}.` : ` Sou da unidade ${apt}.`;
   const detalheMes = (nomeMes && ano) ? ` referente a ${nomeMes}/${ano}` : '';
 
@@ -1243,12 +1594,16 @@ function atualizarLinkWhatsappDinheiro() {
   }
 
   const mensagem = `${saudacao}${ident}${descricaoPagto}`;
-  linkEl.href = `https://wa.me/${WHATSAPP_DINHEIRO_NUMERO}?text=${encodeURIComponent(mensagem)}`;
+  linkEl.href = montarLinkWhatsapp(whatsappNumeroAtualGlobal, mensagem);
 }
 
 function copiarChavePix() {
   const input = document.getElementById('moradorChavePixInput');
-  const chave = input?.value || PIX_PADRAO_CHAVE;
+  const chave = (input?.value || chavePixAtualGlobal || '').trim();
+  if (!chave) {
+    mostrarToast('Chave Pix ainda não configurada pela administração.', 'warning');
+    return;
+  }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(chave).then(() => {
       mostrarToast('Chave Pix copiada: ' + chave);
@@ -1441,6 +1796,9 @@ async function enviarComprovantesMorador() {
     const ano = document.getElementById('moradorAnoSelect').value;
     const nomeMes = nomesMeses[mesIndex];
     const pastaApt = dadosUnidadeMoradorAtual.apt.trim();
+    if (!pastaApt || pastaApt.includes('/') || pastaApt.includes('\\') || pastaApt.includes('..')) {
+      throw new Error('Identificação de unidade inválida para envio de comprovante. Contate a administração.');
+    }
     const moradorLimpo = (dadosUnidadeMoradorAtual.morador || 'Morador').replace(/[^a-zA-Z0-9_-]/g, '_');
 
     let caminho1 = (modo1 === 'Pix') ? (dadosUnidadeMoradorAtual.comprovante_url1 || '') : '';
@@ -1453,70 +1811,88 @@ async function enviarComprovantesMorador() {
       : '';
 
     const arquivosAntigosSubstituidos = [];
+    const arquivosNovosEnviados = [];
 
-    if (modo1 === 'Pix' && arquivo1) {
-      const otimizado1 = await prepararArquivoParaUpload(arquivo1);
-      if (otimizado1.size > maxFinalBytes) {
-        throw new Error(`O Comprovante 1 ainda ficou acima do limite de ${MAX_TAMANHO_FINAL_UPLOAD_MB} MB (${formatarTamanhoArquivo(otimizado1.size)}). Escolha um arquivo menor.`);
-      }
-      if (dadosUnidadeMoradorAtual.comprovante_url1) {
+    try {
+      if (modo1 === 'Pix' && arquivo1) {
+        const otimizado1 = await prepararArquivoParaUpload(arquivo1);
+        if (otimizado1.size > maxFinalBytes) {
+          throw new Error(`O Comprovante 1 ainda ficou acima do limite de ${MAX_TAMANHO_FINAL_UPLOAD_MB} MB (${formatarTamanhoArquivo(otimizado1.size)}). Escolha um arquivo menor.`);
+        }
+        if (dadosUnidadeMoradorAtual.comprovante_url1) {
+          arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url1);
+        }
+        const ext1 = otimizado1.name.split('.').pop();
+        caminho1 = `${pastaApt}/${dadosUnidadeMoradorAtual.chave_mes}_P1_${Date.now()}.${ext1}`;
+        const { error: upErr1 } = await supabaseClient.storage
+          .from('comprovantes')
+          .upload(caminho1, otimizado1, { upsert: true });
+        if (upErr1) throw upErr1;
+        arquivosNovosEnviados.push(caminho1);
+        nomePix1 = `[PIX-P1-${nomeMes}-${ano}]_${pastaApt}_${moradorLimpo}`;
+      } else if (modo1 !== 'Pix' && dadosUnidadeMoradorAtual.comprovante_url1) {
         arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url1);
       }
-      const ext1 = otimizado1.name.split('.').pop();
-      caminho1 = `${pastaApt}/${dadosUnidadeMoradorAtual.chave_mes}_P1_${Date.now()}.${ext1}`;
-      const { error: upErr1 } = await supabaseClient.storage
-        .from('comprovantes')
-        .upload(caminho1, otimizado1, { upsert: true });
-      if (upErr1) throw upErr1;
-      nomePix1 = `[PIX-P1-${nomeMes}-${ano}]_${pastaApt}_${moradorLimpo}`;
-    } else if (modo1 !== 'Pix' && dadosUnidadeMoradorAtual.comprovante_url1) {
-      arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url1);
-    }
 
-    if (modo2 === 'Pix' && arquivo2) {
-      const otimizado2 = await prepararArquivoParaUpload(arquivo2);
-      if (otimizado2.size > maxFinalBytes) {
-        throw new Error(`O Comprovante 2 ainda ficou acima do limite de ${MAX_TAMANHO_FINAL_UPLOAD_MB} MB (${formatarTamanhoArquivo(otimizado2.size)}). Escolha um arquivo menor.`);
-      }
-      if (dadosUnidadeMoradorAtual.comprovante_url2) {
+      if (modo2 === 'Pix' && arquivo2) {
+        const otimizado2 = await prepararArquivoParaUpload(arquivo2);
+        if (otimizado2.size > maxFinalBytes) {
+          throw new Error(`O Comprovante 2 ainda ficou acima do limite de ${MAX_TAMANHO_FINAL_UPLOAD_MB} MB (${formatarTamanhoArquivo(otimizado2.size)}). Escolha um arquivo menor.`);
+        }
+        if (dadosUnidadeMoradorAtual.comprovante_url2) {
+          arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url2);
+        }
+        const ext2 = otimizado2.name.split('.').pop();
+        caminho2 = `${pastaApt}/${dadosUnidadeMoradorAtual.chave_mes}_P2_${Date.now()}.${ext2}`;
+        const { error: upErr2 } = await supabaseClient.storage
+          .from('comprovantes')
+          .upload(caminho2, otimizado2, { upsert: true });
+        if (upErr2) throw upErr2;
+        arquivosNovosEnviados.push(caminho2);
+        nomePix2 = `[PIX-P2-${nomeMes}-${ano}]_${pastaApt}_${moradorLimpo}`;
+      } else if (modo2 !== 'Pix' && dadosUnidadeMoradorAtual.comprovante_url2) {
         arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url2);
       }
-      const ext2 = otimizado2.name.split('.').pop();
-      caminho2 = `${pastaApt}/${dadosUnidadeMoradorAtual.chave_mes}_P2_${Date.now()}.${ext2}`;
-      const { error: upErr2 } = await supabaseClient.storage
-        .from('comprovantes')
-        .upload(caminho2, otimizado2, { upsert: true });
-      if (upErr2) throw upErr2;
-      nomePix2 = `[PIX-P2-${nomeMes}-${ano}]_${pastaApt}_${moradorLimpo}`;
-    } else if (modo2 !== 'Pix' && dadosUnidadeMoradorAtual.comprovante_url2) {
-      arquivosAntigosSubstituidos.push(dadosUnidadeMoradorAtual.comprovante_url2);
+
+      const updatePayload = {
+        valor1: valor1,
+        modo1: modo1,
+        valor2: valor2,
+        modo2: modo2,
+        data_pagto: dataPagto,
+        comprovante_url1: caminho1,
+        comprovante_url2: caminho2,
+        nome_pix1: nomePix1,
+        nome_pix2: nomePix2
+      };
+
+      const { error: dbErr } = await supabaseClient
+        .from('unidades_mensais')
+        .update(updatePayload)
+        .eq('id', dadosUnidadeMoradorAtual.id);
+
+      if (dbErr) throw dbErr;
+    } catch (txErr) {
+      // Se o banco falhou após upload novo, apaga o arquivo novo para não deixar lixo órfão
+      if (arquivosNovosEnviados.length > 0) {
+        await supabaseClient.storage.from('comprovantes').remove(arquivosNovosEnviados);
+      }
+      throw txErr;
     }
 
+    // Só remove comprovantes antigos do Storage DEPOIS que o banco confirmou a troca
     if (arquivosAntigosSubstituidos.length > 0) {
       await supabaseClient.storage.from('comprovantes').remove(arquivosAntigosSubstituidos);
     }
 
-    const updatePayload = {
-      valor1: valor1,
-      modo1: modo1,
-      valor2: valor2,
-      modo2: modo2,
-      data_pagto: dataPagto,
-      comprovante_url1: caminho1,
-      comprovante_url2: caminho2,
-      nome_pix1: nomePix1,
-      nome_pix2: nomePix2
-    };
-
-    const { error: dbErr } = await supabaseClient
-      .from('unidades_mensais')
-      .update(updatePayload)
-      .eq('id', dadosUnidadeMoradorAtual.id);
-
-    if (dbErr) throw dbErr;
-
-    const msgSucesso = (modo1 === 'Pix' || modo2 === 'Pix')
-      ? '✅ Comprovante Pix enviado com sucesso! A administração irá conferir e liberar o seu recibo.'
+    const acrescEnvio = usaMetodoPix(modo1, modo2)
+      ? calcularAcrescimoPix(dadosUnidadeMoradorAtual._infoAtraso?.baseValor || 0)
+      : 0;
+    const notaAcresc = acrescEnvio > 0
+      ? ` (Inclui acréscimo Pix de ${formatarMoeda(acrescEnvio)}.)`
+      : '';
+    const msgSucesso = usaMetodoPix(modo1, modo2)
+      ? `✅ Comprovante Pix enviado com sucesso!${notaAcresc} A administração irá conferir e liberar o seu recibo.`
       : `✅ Pagamento via ${modo1} informado com sucesso! A administração irá conferir e liberar o seu recibo.`;
     mostrarToast(msgSucesso);
     await carregarDadosMorador();
@@ -1524,16 +1900,23 @@ async function enviarComprovantesMorador() {
     mostrarToast('Erro ao enviar informações de pagamento: ' + err.message);
   } finally {
     btn.disabled = false;
-    atualizarVisibilidadePixMorador();
+    atualizarVisibilidadePixMorador(false);
   }
 }
 
 function gerarReciboMorador() {
-  if (!dadosUnidadeMoradorAtual || !dadosUnidadeMoradorAtual.pago) return;
+  if (!dadosUnidadeMoradorAtual || !dadosUnidadeMoradorAtual.pago) {
+    mostrarToast('O recibo só fica disponível após a administração confirmar o pagamento.', 'warning');
+    return;
+  }
   const u = dadosUnidadeMoradorAtual;
   const v1 = parseFloat(u.valor1) || 0;
   const v2 = parseFloat(u.valor2) || 0;
   const total = (v1 + v2) > 0 ? (v1 + v2) : (parseFloat(u.valor) || 0);
+  if (total <= 0) {
+    mostrarToast('Valor pago inválido para emissão de recibo. Contate a administração.', 'warning');
+    return;
+  }
   const mesIndex = document.getElementById('moradorMesSelect').value;
   const ano = document.getElementById('moradorAnoSelect').value;
 
@@ -1541,16 +1924,18 @@ function gerarReciboMorador() {
     u.apt, u.morador, total, u.data_pagto, nomesMeses[mesIndex], ano,
     parseFloat(u.valor_aluguel) || 0, parseFloat(u.valor_condominio) || 0, parseFloat(u.valor_multa) || 0,
     {
+      pago: true,
       modo1: u.modo1 || '',
       valor1: v1,
       modo2: u.modo2 || '',
       valor2: v2,
-      locador: ADMIN_PADRAO_NOME,
-      cpfLocador: ADMIN_PADRAO_CPF,
-      beneficiarioPix: configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO,
+      locador: locadorNomeAtualGlobal || 'Administração',
+      cpfLocador: locadorCpfAtualGlobal,
+      beneficiarioPix: beneficiarioPixAtualGlobal || configReciboAtual.beneficiarioPix,
       multaAtraso: parseFloat(u.multa_atraso) || 0,
       pctMultaAtraso: parseFloat(u.pct_multa_atraso) || 0,
       diasAtraso: parseInt(u.dias_atraso, 10) || 0,
+      acrescimoPix: parseFloat(u.acrescimo_pix) || 0,
       atualizadoEm: u.atualizado_em || '',
       idRegistro: u.id || ''
     }
@@ -1667,19 +2052,34 @@ function ObterChaveAtual() {
 }
 
 function agendarSalvar() {
+  temAlteracoesPendentesSalvar = true;
   setStatusSync('sync-saving', '⏳ Alterações pendentes...');
   if (timerAutoSave) clearTimeout(timerAutoSave);
   timerAutoSave = setTimeout(() => {
+    timerAutoSave = null;
     salvarEstado();
   }, 1400);
 }
 
 async function salvarEstadoImediato() {
-  if (timerAutoSave) clearTimeout(timerAutoSave);
-  await salvarEstado();
+  if (timerAutoSave) {
+    clearTimeout(timerAutoSave);
+    timerAutoSave = null;
+  }
+  return await salvarEstado();
 }
 
 async function carregarData() {
+  if (timerAutoSave) {
+    clearTimeout(timerAutoSave);
+    timerAutoSave = null;
+  }
+  idsUnidadesExcluidas.clear();
+  idsGastosExcluidos.clear();
+  idsContasExcluidos.clear();
+  arquivosComprovantesPendentesRemocao.clear();
+  temAlteracoesPendentesSalvar = false;
+
   salvarPreferencias();
   const chave = ObterChaveAtual();
   setStatusSync('sync-saving', '🔄 Carregando dados...');
@@ -1703,23 +2103,31 @@ async function carregarData() {
       supabaseClient.from('config_mensal').select('*').in('chave_mes', [chave, 'global'])
     ]);
 
+    if (resUnidades.error) throw resUnidades.error;
+    if (resGastos.error) throw resGastos.error;
+    if (resContas.error) throw resContas.error;
+    if (resConfigs.error) throw resConfigs.error;
+
     const cfgGlobal = (resConfigs.data || []).find(c => c.chave_mes === 'global') || {};
     const cfgMes = (resConfigs.data || []).find(c => c.chave_mes === chave) || {};
     atualizarConfigVencimentoAPartirBanco(cfgGlobal, cfgMes);
-
-    const chavePixAtual = cfgMes.chave_pix || cfgGlobal.chave_pix || PIX_PADRAO_CHAVE;
-    const benefAtual = cfgMes.beneficiario_pix || cfgGlobal.beneficiario_pix || PIX_PADRAO_BENEFICIARIO;
-    chavePixAtualGlobal = chavePixAtual;
-    beneficiarioPixAtualGlobal = benefAtual;
+    aplicarConfigGlobalDoBanco(cfgGlobal, cfgMes);
     const cpfAtual = cfgGlobal.cpf_dono || cfgMes.cpf_dono || '';
-    configReciboAtual = {
-      locador: ADMIN_PADRAO_NOME,
-      cpf: ADMIN_PADRAO_CPF,
-      beneficiarioPix: benefAtual
-    };
 
-    document.getElementById('chavePixGlobal').value = chavePixAtual;
-    document.getElementById('beneficiarioPixGlobal').value = benefAtual;
+    document.getElementById('chavePixGlobal').value = chavePixAtualGlobal;
+    document.getElementById('beneficiarioPixGlobal').value = beneficiarioPixAtualGlobal;
+    const elLocNome = document.getElementById('locadorNomeGlobal');
+    const elLocCpf = document.getElementById('locadorCpfGlobal');
+    const elWppNome = document.getElementById('whatsappNomeGlobal');
+    const elWppNum = document.getElementById('whatsappNumeroGlobal');
+    const elAvisoContatoSql = document.getElementById('avisoSchemaContatoSql');
+    if (elAvisoContatoSql) {
+      elAvisoContatoSql.style.display = schemaConfigContatoDisponivel ? 'none' : 'block';
+    }
+    if (elLocNome) elLocNome.value = locadorNomeAtualGlobal;
+    if (elLocCpf) elLocCpf.value = locadorCpfAtualGlobal;
+    if (elWppNome) elWppNome.value = whatsappNomeAtualGlobal;
+    if (elWppNum) elWppNum.value = whatsappNumeroAtualGlobal;
     const campoCpfDono = document.getElementById('cpfDonoGlobal');
     if (campoCpfDono) {
       campoCpfDono.value = formatarCpfBR(cpfAtual);
@@ -1751,6 +2159,8 @@ async function carregarData() {
     } else {
       unidades.forEach(item => {
         if ('multa_atraso' in item) schemaMultaAtrasoDisponivel = true;
+        if ('enviado_em' in item) schemaEnviadoEmDisponivel = true;
+        if ('acrescimo_pix' in item) schemaAcrescimoPixUnidadeDisponivel = true;
         if (!item.inscricao_iptu && item.apt) {
           const perf = buscarPerfilMoradorPorApt(item.apt);
           if (perf && perf.inscricao_iptu) {
@@ -1765,14 +2175,14 @@ async function carregarData() {
     if (gastos.length === 0) {
       adicionarLinhaGasto(false);
     } else {
-      gastos.forEach(g => adicionarLinhaGastoComDados(g.nome, g.valor));
+      gastos.forEach(g => adicionarLinhaGastoComDados(g.nome, g.valor, g.id));
     }
 
     const contas = resContas.data || [];
     if (contas.length === 0) {
       adicionarLinhaConta(false);
     } else {
-      contas.forEach(c => adicionarLinhaContaComDados(c.nome, c.data_vencimento, c.valor, c.pago));
+      contas.forEach(c => adicionarLinhaContaComDados(c.nome, c.data_vencimento, c.valor, c.pago, c.id));
     }
 
     calcularTotais();
@@ -1815,9 +2225,23 @@ function recalcularTotalLinhaUnidade(inputEl) {
 
   const totalInput = tr.querySelector('.valor-total');
   const val1Input = tr.querySelector('.valor-1');
+  const modo1 = tr.querySelector('.modo-1')?.value || '';
+  const modo2 = tr.querySelector('.modo-2')?.value || '';
+  const usaPix = usaMetodoPix(modo1, modo2);
+  const acrescAnt = parseFloat(tr.getAttribute('data-acrescimopix')) || 0;
+  const baseParaPix = baseNova > 0
+    ? baseNova
+    : Math.max((parseFloat(totalInput?.value) || 0) - multa - multaAtraso - acrescAnt, 0);
 
-  if (aluguel > 0 || condominio > 0 || multa > 0 || multaAtraso > 0) {
-    const soma = (aluguel + condominio + multa + multaAtraso).toFixed(2);
+  let acrescimoPix = acrescAnt;
+  if (!pago) {
+    acrescimoPix = usaPix ? calcularAcrescimoPix(baseParaPix) : 0;
+    tr.setAttribute('data-acrescimopix', String(acrescimoPix));
+  }
+  atualizarBadgeAcrescimoPixLinha(tr, acrescimoPix, pago);
+
+  if (baseParaPix > 0 || multa > 0 || multaAtraso > 0 || acrescimoPix > 0) {
+    const soma = (baseParaPix + multa + multaAtraso + acrescimoPix).toFixed(2);
     const totalAnterior = totalInput.value;
     totalInput.value = soma;
     if (val1Input && !pago && (!val1Input.value || val1Input.value === totalAnterior)) {
@@ -1871,9 +2295,19 @@ function adicionarLinhaUnidadeComDados(item = {}) {
   const pctAtrasoLinha = pago ? (parseFloat(item.pct_multa_atraso) || 0) : infoAtrasoLinha.pctMulta;
   const diasAtrasoLinha = pago ? (parseInt(item.dias_atraso, 10) || 0) : infoAtrasoLinha.diasAtraso;
   const isentarLinha = !!item.isentar_multa_atraso;
-  const valorTotalExibir = (!pago && ((!schemaMultaAtrasoDisponivel && multaAtrasoSalva > 0) || (!infoAtrasoLinha.naVigencia && parseFloat(item.multa_atraso) > 0)))
+  const acrescimoPixSalvo = (pago || statusPix === 'em_analise')
+    ? (parseFloat(item.acrescimo_pix) || 0)
+    : infoAtrasoLinha.acrescimoPix;
+  const valorTotalExibir = (!pago && (
+    (!schemaMultaAtrasoDisponivel && multaAtrasoSalva > 0) ||
+    (!infoAtrasoLinha.naVigencia && parseFloat(item.multa_atraso) > 0) ||
+    (!schemaAcrescimoPixUnidadeDisponivel && statusPix !== 'em_analise' && acrescimoPixSalvo > 0)
+  ))
     ? infoAtrasoLinha.totalAtualizado.toFixed(2)
     : valorTotal;
+  const badgeAcrescimoPixHtml = acrescimoPixSalvo > 0
+    ? `<div class="badge-acrescimo-pix-mini" title="Acréscimo automático aplicado por pagamento via Pix">${pago ? 'Pix pago' : '+ Acrésc. Pix'}: ${formatarMoeda(acrescimoPixSalvo)}</div>`
+    : '';
 
   let badgeMultaAtrasoHtml = '';
   if (isentarLinha && !pago && infoAtrasoLinha.diasAtraso > 0) {
@@ -1884,12 +2318,22 @@ function adicionarLinhaUnidadeComDados(item = {}) {
     badgeMultaAtrasoHtml = `<div class="badge-multa-atraso-mini${cls20}" title="Multa automática por atraso após o dia ${configVencimentoAtual.diaVencimento}">${pref} ${pctAtrasoLinha}%: ${formatarMoeda(multaAtrasoSalva)}${diasAtrasoLinha > 0 ? ' (' + diasAtrasoLinha + 'd)' : ''}</div>`;
   }
 
+  if (item.id !== undefined && item.id !== null && String(item.id) !== '') {
+    tr.setAttribute('data-id', String(item.id));
+    tr.setAttribute('data-dirty', '0');
+  } else {
+    tr.setAttribute('data-dirty', '1');
+  }
+  tr.setAttribute('data-atualizadoem', item.atualizado_em || '');
+  tr.setAttribute('data-enviadoem', item.enviado_em || '');
+  tr.setAttribute('data-pixacao', '0');
   tr.setAttribute('data-statuspix', statusPix);
   tr.setAttribute('data-obspix', obsPix);
   tr.setAttribute('data-multaatraso', String(multaAtrasoSalva));
   tr.setAttribute('data-pctmultaatraso', String(pctAtrasoLinha));
   tr.setAttribute('data-diasatraso', String(diasAtrasoLinha));
   tr.setAttribute('data-isentarmulta', isentarLinha ? '1' : '0');
+  tr.setAttribute('data-acrescimopix', String(acrescimoPixSalvo));
 
   const opcoesModo = (selecionado) => `
     <option value="" ${selecionado === '' ? 'selected' : ''}>Nenhum</option>
@@ -1908,13 +2352,16 @@ function adicionarLinhaUnidadeComDados(item = {}) {
       <input type="number" step="0.01" class="valor-multa" placeholder="0.00" value="${escapeHtml(valorMulta)}" style="${parseFloat(valorMulta) > 0 ? 'color:#c0392b; font-weight:bold; background:#fff5f5;' : ''}" oninput="recalcularTotalLinhaUnidade(this); agendarSalvar(); calcularTotais();">
       ${badgeMultaAtrasoHtml}
     </td>
-    <td><input type="number" step="0.01" class="valor-total" placeholder="2000.00" value="${escapeHtml(valorTotalExibir)}" oninput="agendarSalvar()"></td>
+    <td>
+      <input type="number" step="0.01" class="valor-total" placeholder="2000.00" value="${escapeHtml(valorTotalExibir)}" oninput="agendarSalvar()">
+      ${badgeAcrescimoPixHtml}
+    </td>
     <td>
       <div style="margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px dashed #ccc;">
         <div style="display:flex; gap:4px; align-items:center;">
           <span style="font-size:10px; font-weight:bold;">1:</span>
           <input type="number" step="0.01" class="valor-1" placeholder="R$" value="${escapeHtml(valor1)}" oninput="agendarSalvar(); calcularTotais();" style="width: 72px;">
-          <select class="modo-1" onchange="alterarModoPagamento(this, 1); agendarSalvar(); calcularTotais();" style="width: 82px;">
+          <select class="modo-1" onchange="alterarModoPagamento(this, 1, true); agendarSalvar(); calcularTotais();" style="width: 82px;">
             ${opcoesModo(modo1)}
           </select>
         </div>
@@ -1923,7 +2370,7 @@ function adicionarLinhaUnidadeComDados(item = {}) {
       <div style="display:flex; gap:4px; align-items:center;">
         <span style="font-size:10px; font-weight:bold;">2:</span>
         <input type="number" step="0.01" class="valor-2" placeholder="R$" value="${escapeHtml(valor2)}" oninput="agendarSalvar(); calcularTotais();" style="width: 72px;">
-        <select class="modo-2" onchange="alterarModoPagamento(this, 2); agendarSalvar(); calcularTotais();" style="width: 82px;">
+        <select class="modo-2" onchange="alterarModoPagamento(this, 2, true); agendarSalvar(); calcularTotais();" style="width: 82px;">
           ${opcoesModo(modo2)}
         </select>
       </div>
@@ -1960,9 +2407,15 @@ function adicionarLinhaGasto(agendar = true) {
   if (agendar) agendarSalvar();
 }
 
-function adicionarLinhaGastoComDados(nome = '', valor = '') {
+function adicionarLinhaGastoComDados(nome = '', valor = '', id = null) {
   const tabela = document.getElementById('tabelaCorpoGastos');
   const tr = document.createElement('tr');
+  if (id !== undefined && id !== null && String(id) !== '') {
+    tr.setAttribute('data-id', String(id));
+    tr.setAttribute('data-dirty', '0');
+  } else {
+    tr.setAttribute('data-dirty', '1');
+  }
   tr.innerHTML = `
     <td><input type="text" placeholder="Ex: Faxina, Manutenção" value="${escapeHtml(nome)}" oninput="agendarSalvar()"></td>
     <td><input type="number" step="0.01" class="gasto-valor" placeholder="250.00" value="${escapeHtml(valor)}" oninput="agendarSalvar(); calcularTotais();"></td>
@@ -1976,9 +2429,15 @@ function adicionarLinhaConta(agendar = true) {
   if (agendar) agendarSalvar();
 }
 
-function adicionarLinhaContaComDados(nome = '', dataVencimento = '', valor = '', pago = false) {
+function adicionarLinhaContaComDados(nome = '', dataVencimento = '', valor = '', pago = false, id = null) {
   const tabela = document.getElementById('tabelaCorpoContas');
   const tr = document.createElement('tr');
+  if (id !== undefined && id !== null && String(id) !== '') {
+    tr.setAttribute('data-id', String(id));
+    tr.setAttribute('data-dirty', '0');
+  } else {
+    tr.setAttribute('data-dirty', '1');
+  }
   if (pago) tr.classList.add('linha-paga');
 
   tr.innerHTML = `
@@ -1998,6 +2457,7 @@ function adicionarLinhaContaComDados(nome = '', dataVencimento = '', valor = '',
 
 function atualizarStatusConta(checkbox) {
   const tr = checkbox.closest('tr');
+  if (tr) { tr.setAttribute('data-dirty', '1'); tr.setAttribute('data-pixacao', '1'); }
   const statusTexto = checkbox.nextElementSibling;
   if (checkbox.checked) {
     tr.classList.add('linha-paga');
@@ -2012,6 +2472,7 @@ function atualizarStatusConta(checkbox) {
 
 function atualizarStatusPago(checkbox) {
   const tr = checkbox.closest('tr');
+  if (tr) { tr.setAttribute('data-dirty', '1'); tr.setAttribute('data-pixacao', '1'); }
   const statusTexto = checkbox.nextElementSibling;
   if (checkbox.checked) {
     tr.classList.remove('linha-analise');
@@ -2021,6 +2482,14 @@ function atualizarStatusPago(checkbox) {
     statusTexto.className = 'status-texto status-pago';
   } else {
     tr.classList.remove('linha-paga');
+    const temAnexo = !!(tr.getAttribute('data-url1') || tr.getAttribute('data-url2'));
+    if (temAnexo) {
+      tr.classList.add('linha-analise');
+      tr.setAttribute('data-statuspix', 'em_analise');
+    } else {
+      tr.classList.remove('linha-analise');
+      tr.setAttribute('data-statuspix', 'pendente');
+    }
     statusTexto.textContent = 'Pendente';
     statusTexto.className = 'status-texto status-pendente';
   }
@@ -2038,7 +2507,7 @@ function atualizarStatusImpresso(checkbox) {
   }
 }
 
-function alterarModoPagamento(selectElement, numParte) {
+function alterarModoPagamento(selectElement, numParte, recalcular = false) {
   const td = selectElement.closest('td');
   const tr = selectElement.closest('tr');
   const pixArea = td.querySelector('.pix-area-' + numParte);
@@ -2049,24 +2518,50 @@ function alterarModoPagamento(selectElement, numParte) {
   if (selectElement.value === 'Pix') {
     if (urlAnexo) {
       pixArea.innerHTML = `<div class="pix-container">
-        <a href="#" class="info-badge no-print" style="color: #16a085; font-weight: bold;" onclick="visualizarArquivoStorage('${escapeHtml(urlAnexo)}', 'Comprovante Pix - Parte ${numParte}'); return false;">
+        <a href="#" class="info-badge no-print" style="color: #16a085; font-weight: bold;" onclick="visualizarArquivoStorage('${escapeJsAttr(urlAnexo)}', 'Comprovante Pix - Parte ${numParte}'); return false;">
           📎 Ver Comprovante P${numParte}
         </a>
       </div>`;
     } else {
-      pixArea.innerHTML = '<div class="pix-container"><span class="info-badge no-print" style="color: #2980b9;">👉 Aba Comprovantes</span></div>';
+      pixArea.innerHTML = '<div class="pix-container"><span class="info-badge no-print" style="color: #7f8c8d;">Sem anexo</span></div>';
     }
   } else if (selectElement.value && !pago && statusPix === 'em_analise' && numParte === 1) {
     pixArea.innerHTML = `<div class="pix-container"><span class="info-badge no-print" style="color: #d68910; font-weight: bold;">⏳ Informado pelo morador (${escapeHtml(selectElement.value)})</span></div>`;
   } else {
     pixArea.innerHTML = '';
   }
+  if (recalcular && tr && !pago) {
+    tr.setAttribute('data-dirty', '1');
+    tr.setAttribute('data-pixacao', '1');
+    recalcularTotalLinhaUnidade(tr.querySelector('.valor-total') || selectElement);
+  }
   renderizarAbaComprovantes();
 }
 
 function removerLinha(btn) {
-  if (!confirm('Deseja realmente excluir esta linha?')) return;
   const tr = btn.closest('tr');
+  if (!tr) return;
+  const tbodyId = tr.parentElement?.id || '';
+  const url1 = tr.getAttribute('data-url1') || '';
+  const url2 = tr.getAttribute('data-url2') || '';
+  const temAnexo = (tbodyId === 'tabelaCorpoUnidades') && (url1 || url2);
+
+  const msgConf = temAnexo
+    ? 'Deseja realmente excluir esta unidade? Os comprovantes Pix anexados a ela também serão removidos do Storage ao salvar.'
+    : 'Deseja realmente excluir esta linha?';
+  if (!confirm(msgConf)) return;
+
+  const rowId = tr.getAttribute('data-id');
+  if (rowId) {
+    if (tbodyId === 'tabelaCorpoUnidades') idsUnidadesExcluidas.add(rowId);
+    else if (tbodyId === 'tabelaCorpoGastos') idsGastosExcluidos.add(rowId);
+    else if (tbodyId === 'tabelaCorpoContas') idsContasExcluidos.add(rowId);
+  }
+  if (temAnexo) {
+    if (url1) arquivosComprovantesPendentesRemocao.add(url1);
+    if (url2) arquivosComprovantesPendentesRemocao.add(url2);
+  }
+
   tr.remove();
   agendarSalvar();
   calcularTotais();
@@ -2081,6 +2576,8 @@ function atualizarNomePix(index, parte, novoNome) {
   const linhasUnidades = document.querySelectorAll('#tabelaCorpoUnidades tr');
   if (linhasUnidades[index]) {
     linhasUnidades[index].setAttribute('data-nomepix' + parte, novoNome);
+    linhasUnidades[index].setAttribute('data-dirty', '1');
+    linhasUnidades[index].setAttribute('data-pixacao', '1');
     agendarSalvar();
   }
 }
@@ -2096,6 +2593,7 @@ function renderizarAbaComprovantes() {
 
   const linhasUnidades = document.querySelectorAll('#tabelaCorpoUnidades tr');
   let contadorEmAnalise = 0;
+  let linhasComComprovante = 0;
 
   linhasUnidades.forEach((linha, index) => {
     const modo1 = linha.querySelector('.modo-1').value;
@@ -2103,17 +2601,30 @@ function renderizarAbaComprovantes() {
     const url1 = linha.getAttribute('data-url1') || '';
     const url2 = linha.getAttribute('data-url2') || '';
     const statusPix = linha.getAttribute('data-statuspix') || 'pendente';
+    const pago = linha.querySelector('.check-pago').checked;
 
-    if (modo1 === 'Pix' || modo2 === 'Pix' || url1 || url2) {
-      if (statusPix === 'em_analise') contadorEmAnalise++;
+    // Exibe apenas unidades que realmente possuem comprovante anexado (P1 ou P2)
+    if (url1 || url2) {
+      linhasComComprovante++;
+      if (!pago && statusPix === 'em_analise') contadorEmAnalise++;
 
       const inputsTexto = linha.querySelectorAll('input[type="text"]');
       const apt = inputsTexto[0].value || 'Unidade';
       const morador = inputsTexto[1].value || 'Morador';
-      const pago = linha.querySelector('.check-pago').checked;
 
       const dataPagto = linha.querySelector('input[type="date"]').value;
       const dataFormatada = formatarDataBR(dataPagto);
+      const enviadoEmRaw = linha.getAttribute('data-enviadoem') || '';
+      const atualizadoEmRaw = linha.getAttribute('data-atualizadoem') || '';
+      const dataEnvioIso = extrairDataIsoSP(enviadoEmRaw || (statusPix === 'em_analise' ? atualizadoEmRaw : ''));
+      const divergenciaData = !pago && statusPix === 'em_analise' && dataPagto && dataEnvioIso && dataPagto < dataEnvioIso;
+      let dataColHtml = escapeHtml(dataFormatada);
+      if (enviadoEmRaw && statusPix === 'em_analise') {
+        dataColHtml += `<div style="font-size:10.5px; color:#555; margin-top:2px;">Envio: ${escapeHtml(formatarDataBR(dataEnvioIso))}</div>`;
+      }
+      if (divergenciaData) {
+        dataColHtml += `<div class="badge-divergencia-data" title="A data digitada pelo morador (${escapeHtml(dataFormatada)}) é anterior à data real do envio no servidor (${escapeHtml(formatarDataBR(dataEnvioIso))}). Confira a data no comprovante bancário!">⚠️ Data ≠ envio</div>`;
+      }
 
       let valorPixTotal = 0;
       if (modo1 === 'Pix') valorPixTotal += parseFloat(linha.querySelector('.valor-1').value) || 0;
@@ -2121,14 +2632,18 @@ function renderizarAbaComprovantes() {
 
       let botoesAnexoHtml = '';
       if (url1) {
-        botoesAnexoHtml += `<button type="button" class="btn-copy" style="padding: 5px 9px; font-size: 11px; margin: 2px;" onclick="visualizarArquivoStorage('${escapeHtml(url1)}', 'Comprovante P1 — ${escapeHtml(apt)} (${escapeHtml(morador)})')">👁️ Ver P1</button>`;
+        botoesAnexoHtml += `<div style="display:inline-flex; gap:3px; align-items:center; margin:2px;">
+          <button type="button" class="btn-copy" style="padding: 5px 9px; font-size: 11px;" onclick="visualizarArquivoStorage('${escapeJsAttr(url1)}', 'Comprovante P1 — ${escapeJsAttr(apt)} (${escapeJsAttr(morador)})')">👁️ Ver P1</button>
+          <button type="button" class="btn-danger" style="padding: 5px 7px; font-size: 11px;" title="Excluir arquivo do Comprovante P1" onclick="excluirComprovantePix(${index}, 1)">🗑️</button>
+        </div>`;
       }
       if (url2) {
-        botoesAnexoHtml += `<button type="button" class="btn-copy" style="padding: 5px 9px; font-size: 11px; margin: 2px;" onclick="visualizarArquivoStorage('${escapeHtml(url2)}', 'Comprovante P2 — ${escapeHtml(apt)} (${escapeHtml(morador)})')">👁️ Ver P2</button>`;
+        botoesAnexoHtml += `<div style="display:inline-flex; gap:3px; align-items:center; margin:2px;">
+          <button type="button" class="btn-copy" style="padding: 5px 9px; font-size: 11px;" onclick="visualizarArquivoStorage('${escapeJsAttr(url2)}', 'Comprovante P2 — ${escapeJsAttr(apt)} (${escapeJsAttr(morador)})')">👁️ Ver P2</button>
+          <button type="button" class="btn-danger" style="padding: 5px 7px; font-size: 11px;" title="Excluir arquivo do Comprovante P2" onclick="excluirComprovantePix(${index}, 2)">🗑️</button>
+        </div>`;
       }
-      if (!url1 && !url2) {
-        botoesAnexoHtml = '<span style="color:#95a5a6; font-size:12px;">Sem anexo (lançado manual)</span>';
-      }
+
 
       let inputsHtml = '';
       if (modo1 === 'Pix' || url1) {
@@ -2144,12 +2659,19 @@ function renderizarAbaComprovantes() {
 
       let conferenciaHtml = '';
       if (pago) {
-        conferenciaHtml = '<span class="status-texto status-pago">✅ Confirmado / Pago</span>';
+        conferenciaHtml = `
+          <div class="status-texto status-pago" style="margin-bottom:5px;">✅ Confirmado / Pago</div>
+          <div style="display:flex; gap:4px; flex-wrap:wrap;">
+            <button type="button" class="btn-warning" style="padding: 4px 8px; font-size: 11px;" title="Desfazer baixa e voltar para Pendente" onclick="desfazerPagamentoPix(${index})">↩️ Desfazer</button>
+            ${(url1 || url2) ? `<button type="button" class="btn-danger" style="padding: 4px 8px; font-size: 11px;" title="Excluir arquivo(s) do Storage (e opcionalmente voltar para Pendente)" onclick="excluirComprovantePix(${index})">🗑️ Excluir</button>` : ''}
+          </div>
+        `;
       } else {
         conferenciaHtml = `
           <div style="display:flex; gap:4px; flex-wrap:wrap;">
             <button type="button" class="btn-add" style="padding: 5px 8px; font-size: 11px;" onclick="aprovarComprovantePix(${index})">✅ Confirmar</button>
-            ${(url1 || url2) ? `<button type="button" class="btn-warning" style="padding: 5px 8px; font-size: 11px;" onclick="recusarComprovantePix(${index})">↩️ Recusar</button>` : ''}
+            ${(url1 || url2) ? `<button type="button" class="btn-warning" style="padding: 5px 8px; font-size: 11px;" title="Recusar e pedir reenvio ao morador" onclick="recusarComprovantePix(${index})">↩️ Recusar</button>` : ''}
+            ${(url1 || url2) ? `<button type="button" class="btn-danger" style="padding: 5px 8px; font-size: 11px;" title="Excluir arquivo(s) sem registrar recusa" onclick="excluirComprovantePix(${index})">🗑️ Excluir</button>` : ''}
           </div>
           ${statusPix === 'em_analise' ? '<div style="font-size:11px; color:#d68910; font-weight:bold; margin-top:3px;">⏳ Enviado pelo morador</div>' : ''}
         `;
@@ -2161,7 +2683,7 @@ function renderizarAbaComprovantes() {
       tr.innerHTML = `
         <td><strong>${escapeHtml(apt)}</strong></td>
         <td>${escapeHtml(morador)}</td>
-        <td>${dataFormatada}</td>
+        <td>${dataColHtml}</td>
         <td style="font-weight: bold; color: #27ae60;">${formatarMoeda(valorPixTotal)}</td>
         <td>${botoesAnexoHtml}</td>
         <td>${inputsHtml}</td>
@@ -2170,6 +2692,10 @@ function renderizarAbaComprovantes() {
       tabela.appendChild(tr);
     }
   });
+
+  if (linhasComComprovante === 0) {
+    tabela.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#7f8c8d; padding:18px;">Nenhum comprovante Pix anexado neste mês.</td></tr>';
+  }
 
   const pill = document.getElementById('badgePendentesPix');
   if (pill) {
@@ -2207,10 +2733,12 @@ async function aprovarComprovantePix(indexUnidade) {
   checkPago.checked = true;
   tr.setAttribute('data-statuspix', 'aprovado');
   tr.setAttribute('data-obspix', '');
+  tr.setAttribute('data-dirty', '1');
+  tr.setAttribute('data-pixacao', '1');
 
   const dateInput = tr.querySelector('input[type="date"]');
   if (!dateInput.value) {
-    dateInput.value = new Date().toISOString().split('T')[0];
+    dateInput.value = obterDataHojeSP().iso;
   }
 
   atualizarStatusPago(checkPago);
@@ -2230,22 +2758,18 @@ async function recusarComprovantePix(indexUnidade) {
   const url2 = tr.getAttribute('data-url2') || '';
   const arquivosParaApagar = [url1, url2].filter(Boolean);
 
-  if (arquivosParaApagar.length > 0 && supabaseClient) {
-    const { error: storageErr } = await supabaseClient.storage
-      .from('comprovantes')
-      .remove(arquivosParaApagar);
-    if (storageErr) {
-      console.warn('Aviso ao apagar comprovante(s) no Storage:', storageErr.message);
-    }
-  }
+  arquivosParaApagar.forEach(p => arquivosComprovantesPendentesRemocao.add(p));
 
   tr.setAttribute('data-url1', '');
   tr.setAttribute('data-url2', '');
   tr.setAttribute('data-nomepix1', '');
   tr.setAttribute('data-nomepix2', '');
+  tr.setAttribute('data-enviadoem', '');
   tr.classList.remove('linha-analise');
   tr.setAttribute('data-statuspix', 'recusado');
   tr.setAttribute('data-obspix', motivo || 'Comprovante recusado pela administração. Por favor, reenvie.');
+  tr.setAttribute('data-dirty', '1');
+  tr.setAttribute('data-pixacao', '1');
 
   const selectModo1 = tr.querySelector('.modo-1');
   const selectModo2 = tr.querySelector('.modo-2');
@@ -2253,7 +2777,11 @@ async function recusarComprovantePix(indexUnidade) {
   if (selectModo2) alterarModoPagamento(selectModo2, 2);
 
   renderizarAbaComprovantes();
-  await salvarEstadoImediato();
+  const salvouRecusa = await salvarEstadoImediato();
+  if (!salvouRecusa) {
+    mostrarToast('Erro ao salvar a recusa no banco de dados. Os arquivos não foram removidos do Storage.', 'error', 5500);
+    return;
+  }
 
   const aptLinha = tr.querySelectorAll('input[type="text"]')[0]?.value.trim() || '';
   const moradorLinha = tr.querySelectorAll('input[type="text"]')[1]?.value.trim() || '';
@@ -2266,10 +2794,224 @@ async function recusarComprovantePix(indexUnidade) {
     );
     if (desejaAvisar) {
       const msgPix = `Olá${moradorLinha ? ' ' + moradorLinha : ''}! Sobre o pagamento da unidade ${aptLinha}: ${motivoFinal}. Por favor, acesse o Portal do Condomínio para anexar novamente o comprovante.`;
-      window.open(montarLinkWhatsapp(perfilDest.celular, msgPix), '_blank');
+      window.open(montarLinkWhatsapp(perfilDest.celular, msgPix), '_blank', 'noopener,noreferrer');
     }
   } else {
     mostrarToast('Comprovante recusado e arquivo apagado do banco de dados. O morador poderá anexar um novo comprovante.');
+  }
+}
+
+async function desfazerPagamentoPix(indexUnidade) {
+  const linhasUnidades = document.querySelectorAll('#tabelaCorpoUnidades tr');
+  const tr = linhasUnidades[indexUnidade];
+  if (!tr) return;
+
+  const inputsTexto = tr.querySelectorAll('input[type="text"]');
+  const aptLinha = inputsTexto[0]?.value.trim() || 'Unidade';
+  const moradorLinha = inputsTexto[1]?.value.trim() || '';
+  const desc = moradorLinha ? `${aptLinha} (${moradorLinha})` : aptLinha;
+
+  if (!confirm(`Desfazer a confirmação de pagamento de ${desc} e voltar o status para "Pendente"?`)) return;
+
+  const checkPago = tr.querySelector('.check-pago');
+  if (!checkPago) return;
+
+  const prevPago = checkPago.checked;
+  const prevStatusPix = tr.getAttribute('data-statuspix') || 'pendente';
+  const prevClassName = tr.className;
+
+  checkPago.checked = false;
+  atualizarStatusPago(checkPago);
+  calcularTotais();
+
+  const salvou = await salvarEstadoImediato();
+  if (!salvou) {
+    checkPago.checked = prevPago;
+    tr.setAttribute('data-statuspix', prevStatusPix);
+    tr.className = prevClassName;
+    const statusTexto = checkPago.nextElementSibling;
+    if (statusTexto) {
+      statusTexto.textContent = prevPago ? 'Pago' : 'Pendente';
+      statusTexto.className = 'status-texto ' + (prevPago ? 'status-pago' : 'status-pendente');
+    }
+    calcularTotais();
+    renderizarAbaComprovantes();
+    return;
+  }
+
+  mostrarToast(`↩️ Pagamento de ${desc} voltou para "Pendente".`);
+}
+
+async function excluirComprovantePix(indexUnidade, parte = null) {
+  const linhasUnidades = document.querySelectorAll('#tabelaCorpoUnidades tr');
+  const tr = linhasUnidades[indexUnidade];
+  if (!tr) return;
+
+  const inputsTexto = tr.querySelectorAll('input[type="text"]');
+  const aptLinha = inputsTexto[0]?.value.trim() || 'Unidade';
+  const moradorLinha = inputsTexto[1]?.value.trim() || '';
+  const desc = moradorLinha ? `${aptLinha} (${moradorLinha})` : aptLinha;
+
+  const url1 = tr.getAttribute('data-url1') || '';
+  const url2 = tr.getAttribute('data-url2') || '';
+
+  const arquivosParaApagar = parte === 1
+    ? [url1].filter(Boolean)
+    : (parte === 2 ? [url2].filter(Boolean) : [url1, url2].filter(Boolean));
+
+  if (arquivosParaApagar.length === 0) {
+    mostrarToast('Nenhum arquivo anexado para excluir.', 'warning');
+    return;
+  }
+
+  const labelParte = parte ? `o arquivo do Comprovante P${parte}` : 'o(s) arquivo(s) de comprovante Pix';
+  if (!confirm(
+    `Excluir permanentemente ${labelParte} de ${desc}?\n\n` +
+    `O arquivo será removido do Storage e da ficha deste mês (sem enviar aviso de recusa ao morador).`
+  )) return;
+
+  const checkPago = tr.querySelector('.check-pago');
+  const estavaPago = !!(checkPago && checkPago.checked);
+  const vaiSobrarOutro = (parte === 1 && !!url2) || (parte === 2 && !!url1);
+  let voltarPendente = false;
+
+  if (estavaPago && !vaiSobrarOutro) {
+    voltarPendente = confirm(
+      `Esta unidade está marcada como "Pago".\n\n` +
+      `Deseja também voltar para "Pendente" (limpando a baixa de teste)?\n\n` +
+      `• OK = Apagar o arquivo e voltar para Pendente\n` +
+      `• Cancelar = Apenas apagar o arquivo e manter como Pago`
+    );
+  }
+
+  // Snapshot para rollback completo caso o salvamento no banco falhe
+  const selectModo1 = tr.querySelector('.modo-1');
+  const selectModo2 = tr.querySelector('.modo-2');
+  const dateInput = tr.querySelector('input[type="date"]');
+  const inputV1 = tr.querySelector('.valor-1');
+  const inputV2 = tr.querySelector('.valor-2');
+  const inputTotal = tr.querySelector('.valor-total');
+  const statusTexto = checkPago ? checkPago.nextElementSibling : null;
+
+  const snapshot = {
+    url1,
+    url2,
+    nomePix1: tr.getAttribute('data-nomepix1') || '',
+    nomePix2: tr.getAttribute('data-nomepix2') || '',
+    enviadoEm: tr.getAttribute('data-enviadoem') || '',
+    statusPix: tr.getAttribute('data-statuspix') || 'pendente',
+    obsPix: tr.getAttribute('data-obspix') || '',
+    dirty: tr.getAttribute('data-dirty') || '0',
+    pixAcao: tr.getAttribute('data-pixacao') || '0',
+    className: tr.className,
+    pago: estavaPago,
+    modo1: selectModo1 ? selectModo1.value : '',
+    modo2: selectModo2 ? selectModo2.value : '',
+    dataPagto: dateInput ? dateInput.value : '',
+    valor1: inputV1 ? inputV1.value : '',
+    valor2: inputV2 ? inputV2.value : '',
+    valorTotal: inputTotal ? inputTotal.value : '',
+    acrescimoPix: tr.getAttribute('data-acrescimopix') || '0'
+  };
+
+  const adicionadosNaFila = [];
+  arquivosParaApagar.forEach(p => {
+    if (!arquivosComprovantesPendentesRemocao.has(p)) {
+      arquivosComprovantesPendentesRemocao.add(p);
+      adicionadosNaFila.push(p);
+    }
+  });
+
+  if (parte === 1 || parte === null) {
+    tr.setAttribute('data-url1', '');
+    tr.setAttribute('data-nomepix1', '');
+  }
+  if (parte === 2 || parte === null) {
+    tr.setAttribute('data-url2', '');
+    tr.setAttribute('data-nomepix2', '');
+  }
+
+  if (!vaiSobrarOutro) {
+    tr.setAttribute('data-enviadoem', '');
+    if (voltarPendente && checkPago) {
+      checkPago.checked = false;
+      tr.classList.remove('linha-paga', 'linha-analise');
+      tr.setAttribute('data-statuspix', 'pendente');
+      tr.setAttribute('data-obspix', '');
+      if (statusTexto) {
+        statusTexto.textContent = 'Pendente';
+        statusTexto.className = 'status-texto status-pendente';
+      }
+      if (dateInput) dateInput.value = '';
+      if (selectModo1) selectModo1.value = '';
+      if (selectModo2) selectModo2.value = '';
+      if (inputV2) inputV2.value = '';
+      tr.setAttribute('data-acrescimopix', '0');
+      atualizarBadgeAcrescimoPixLinha(tr, 0, false);
+      const valAlug = parseFloat(tr.querySelector('.valor-aluguel')?.value) || 0;
+      const valCond = parseFloat(tr.querySelector('.valor-condominio')?.value) || 0;
+      const valMult = parseFloat(tr.querySelector('.valor-multa')?.value) || 0;
+      const valMultAtr = parseFloat(tr.getAttribute('data-multaatraso')) || 0;
+      const baseSemAcresc = (valAlug + valCond) > 0
+        ? (valAlug + valCond + valMult + valMultAtr)
+        : Math.max((parseFloat(snapshot.valorTotal) || 0) - (parseFloat(snapshot.acrescimoPix) || 0), 0);
+      if (inputTotal && baseSemAcresc > 0) inputTotal.value = baseSemAcresc.toFixed(2);
+      if (inputV1 && baseSemAcresc > 0) inputV1.value = baseSemAcresc.toFixed(2);
+    } else if (!estavaPago) {
+      tr.classList.remove('linha-analise');
+      tr.setAttribute('data-statuspix', 'pendente');
+      tr.setAttribute('data-obspix', '');
+    }
+  }
+
+  tr.setAttribute('data-dirty', '1');
+  tr.setAttribute('data-pixacao', '1');
+
+  if (selectModo1) alterarModoPagamento(selectModo1, 1);
+  if (selectModo2) alterarModoPagamento(selectModo2, 2);
+  calcularTotais();
+  renderizarAbaComprovantes();
+
+  const salvou = await salvarEstadoImediato();
+  if (!salvou) {
+    // Reverte alterações na tela e remove da fila de exclusão do Storage
+    adicionadosNaFila.forEach(p => arquivosComprovantesPendentesRemocao.delete(p));
+    tr.setAttribute('data-url1', snapshot.url1);
+    tr.setAttribute('data-url2', snapshot.url2);
+    tr.setAttribute('data-nomepix1', snapshot.nomePix1);
+    tr.setAttribute('data-nomepix2', snapshot.nomePix2);
+    tr.setAttribute('data-enviadoem', snapshot.enviadoEm);
+    tr.setAttribute('data-statuspix', snapshot.statusPix);
+    tr.setAttribute('data-obspix', snapshot.obsPix);
+    tr.setAttribute('data-dirty', snapshot.dirty);
+    tr.setAttribute('data-pixacao', snapshot.pixAcao);
+    tr.className = snapshot.className;
+    if (checkPago) checkPago.checked = snapshot.pago;
+    if (statusTexto) {
+      statusTexto.textContent = snapshot.pago ? 'Pago' : 'Pendente';
+      statusTexto.className = 'status-texto ' + (snapshot.pago ? 'status-pago' : 'status-pendente');
+    }
+    if (selectModo1) { selectModo1.value = snapshot.modo1; alterarModoPagamento(selectModo1, 1); }
+    if (selectModo2) { selectModo2.value = snapshot.modo2; alterarModoPagamento(selectModo2, 2); }
+    if (dateInput) dateInput.value = snapshot.dataPagto;
+    if (inputV1) inputV1.value = snapshot.valor1;
+    if (inputV2) inputV2.value = snapshot.valor2;
+    if (inputTotal) inputTotal.value = snapshot.valorTotal;
+    tr.setAttribute('data-acrescimopix', snapshot.acrescimoPix);
+    atualizarBadgeAcrescimoPixLinha(tr, parseFloat(snapshot.acrescimoPix) || 0, snapshot.pago);
+    calcularTotais();
+    renderizarAbaComprovantes();
+    mostrarToast('Erro ao atualizar o banco de dados. O arquivo foi mantido intacto no Storage.', 'error', 5500);
+    return;
+  }
+
+  const faltouApagarStorage = arquivosParaApagar.some(p => arquivosComprovantesPendentesRemocao.has(p));
+  if (faltouApagarStorage) {
+    mostrarToast('⚠️ Vínculo removido da tabela, mas houve erro ao apagar o arquivo no Storage. Você pode removê-lo no painel do Supabase (Storage → comprovantes).', 'warning', 6500);
+  } else if (voltarPendente) {
+    mostrarToast(`✅ Comprovante excluído do Storage e ${desc} voltou para "Pendente"!`);
+  } else {
+    mostrarToast(`✅ Comprovante excluído do Storage e removido de ${desc}!`);
   }
 }
 
@@ -2278,13 +3020,23 @@ async function recusarComprovantePix(indexUnidade) {
 // =====================================================================
 
 async function salvarEstado() {
-  if (!supabaseClient || !perfilAtual || perfilAtual.role !== 'admin') return;
+  if (!supabaseClient || !perfilAtual || perfilAtual.role !== 'admin') return false;
 
+  if (salvandoEstadoAgora) {
+    reexecutarSalvarAposAtual = true;
+    return false;
+  }
+
+  salvandoEstadoAgora = true;
   const chave = ObterChaveAtual();
   setStatusSync('sync-saving', '⏳ Salvando na nuvem...');
 
-  const unidades = [];
-  document.querySelectorAll('#tabelaCorpoUnidades tr').forEach(linha => {
+  const linhasUnidadesDom = Array.from(document.querySelectorAll('#tabelaCorpoUnidades tr'));
+  const aptsVistos = new Set();
+  const registrosUnidades = [];
+  let unidadeDuplicada = null;
+
+  linhasUnidadesDom.forEach(linha => {
     const inputsTexto = linha.querySelectorAll('input[type="text"]');
     const apt = inputsTexto[0] ? inputsTexto[0].value.trim() : '';
     const morador = inputsTexto[1] ? inputsTexto[1].value.trim() : '';
@@ -2308,16 +3060,29 @@ async function salvarEstado() {
     const url2 = linha.getAttribute('data-url2') || '';
     const statusPix = pago ? 'aprovado' : (linha.getAttribute('data-statuspix') || 'pendente');
     const obsPix = linha.getAttribute('data-obspix') || '';
+    const enviadoEm = linha.getAttribute('data-enviadoem') || null;
+    const atualizadoEmLocal = linha.getAttribute('data-atualizadoem') || '';
+    const rowId = linha.getAttribute('data-id') || '';
+    const dirty = linha.getAttribute('data-dirty') === '1' || !rowId;
+    const pixAcao = linha.getAttribute('data-pixacao') === '1';
 
     if (apt || morador || valorTotal || valorAluguel || valorCondominio || valor1 || valor2) {
+      const aptEfetivo = apt || 'Sem_Nome';
+      const aptNorm = aptEfetivo.toLowerCase();
+      if (aptsVistos.has(aptNorm)) {
+        unidadeDuplicada = aptEfetivo;
+      }
+      aptsVistos.add(aptNorm);
+
       const multaAtrasoLinha = parseFloat(linha.getAttribute('data-multaatraso')) || 0;
       const pctAtrasoLinha = parseFloat(linha.getAttribute('data-pctmultaatraso')) || 0;
       const diasAtrasoLinha = parseInt(linha.getAttribute('data-diasatraso'), 10) || 0;
       const isentarLinha = linha.getAttribute('data-isentarmulta') === '1';
+      const acrescimoPixLinha = Math.round((parseFloat(linha.getAttribute('data-acrescimopix')) || 0) * 100) / 100;
 
       const payloadUnidade = {
         chave_mes: chave,
-        apt: apt || 'Sem_Nome',
+        apt: aptEfetivo,
         morador,
         inscricao_iptu: inscricaoIptu,
         valor_aluguel: valorAluguel,
@@ -2346,72 +3111,264 @@ async function salvarEstado() {
         payloadUnidade.dias_atraso = diasAtrasoLinha;
         payloadUnidade.isentar_multa_atraso = isentarLinha;
       }
-      unidades.push(payloadUnidade);
+      if (schemaEnviadoEmDisponivel) {
+        payloadUnidade.enviado_em = enviadoEm || null;
+      }
+      if (schemaAcrescimoPixUnidadeDisponivel) {
+        payloadUnidade.acrescimo_pix = acrescimoPixLinha;
+      }
+
+      registrosUnidades.push({ linha, rowId, dirty, pixAcao, atualizadoEmLocal, payload: payloadUnidade });
     }
   });
 
-  const gastos = [];
+  if (unidadeDuplicada) {
+    salvandoEstadoAgora = false;
+    setStatusSync('sync-err', `⚠️ Unidade duplicada: "${unidadeDuplicada}"`);
+    mostrarToast(`Não foi possível salvar: existe mais de uma linha com a unidade "${unidadeDuplicada}". Corrija o nome para evitar perda de dados.`, 'error', 6500);
+    return false;
+  }
+
+  const registrosGastos = [];
   document.querySelectorAll('#tabelaCorpoGastos tr').forEach(linha => {
     const nome = linha.querySelector('input[type="text"]')?.value.trim() || '';
     const valor = parseFloat(linha.querySelector('.gasto-valor')?.value) || 0;
+    const rowId = linha.getAttribute('data-id') || '';
+    const dirty = linha.getAttribute('data-dirty') === '1' || !rowId;
     if (nome || valor) {
-      gastos.push({ chave_mes: chave, nome, valor });
+      registrosGastos.push({ linha, rowId, dirty, payload: { chave_mes: chave, nome, valor } });
     }
   });
 
-  const contas = [];
+  const registrosContas = [];
   document.querySelectorAll('#tabelaCorpoContas tr').forEach(linha => {
     const nome = linha.querySelector('input[type="text"]')?.value.trim() || '';
     const valor = parseFloat(linha.querySelector('.conta-valor')?.value) || 0;
     const dataVencimento = linha.querySelector('input[type="date"]')?.value || '';
     const pago = linha.querySelector('.check-conta-pago')?.checked || false;
+    const rowId = linha.getAttribute('data-id') || '';
+    const dirty = linha.getAttribute('data-dirty') === '1' || !rowId;
     if (nome || dataVencimento || valor) {
-      contas.push({ chave_mes: chave, nome, valor, data_vencimento: dataVencimento, pago });
+      registrosContas.push({ linha, rowId, dirty, payload: { chave_mes: chave, nome, valor, data_vencimento: dataVencimento, pago } });
     }
   });
 
-  const chavePix = document.getElementById('chavePixGlobal').value.trim();
-  const beneficiarioPix = document.getElementById('beneficiarioPixGlobal').value.trim();
+  const chavePix = document.getElementById('chavePixGlobal')?.value.trim() || '';
+  const beneficiarioPix = document.getElementById('beneficiarioPixGlobal')?.value.trim() || '';
   const cpfDono = formatarCpfBR(document.getElementById('cpfDonoGlobal')?.value.trim() || '');
+  const locadorNome = document.getElementById('locadorNomeGlobal')?.value.trim() || '';
+  const locadorCpf = formatarCpfBR(document.getElementById('locadorCpfGlobal')?.value.trim() || '');
+  const whatsappNome = document.getElementById('whatsappNomeGlobal')?.value.trim() || '';
+  const whatsappNumero = limparNumeroTelefone(document.getElementById('whatsappNumeroGlobal')?.value.trim() || '');
+  const acrescTipoForm = String(document.getElementById('acrescimoPixTipoGlobal')?.value || acrescimoPixTipoGlobal || 'fixo').toLowerCase() === 'percentual'
+    ? 'percentual'
+    : 'fixo';
+  const acrescValorInputEl = document.getElementById('acrescimoPixValorGlobal');
+  const acrescValorForm = acrescValorInputEl
+    ? Math.round(Math.max(parseFloat(acrescValorInputEl.value) || 0, 0) * 100) / 100
+    : acrescimoPixValorGlobal;
+  const alterouAcrescimoPix = (acrescTipoForm !== acrescimoPixTipoGlobal) ||
+    (Math.abs(acrescValorForm - acrescimoPixValorGlobal) >= 0.001);
+
+  let houveConflitoMorador = false;
+  let alterouUnidades = false;
 
   try {
-    await supabaseClient.from('unidades_mensais').delete().eq('chave_mes', chave);
-    if (unidades.length > 0) {
-      const { error: errU } = await supabaseClient.from('unidades_mensais').insert(unidades);
-      if (errU) throw errU;
+    // 1. Exclusões explícitas (verificando erro antes de prosseguir!)
+    if (idsUnidadesExcluidas.size > 0) {
+      const arrIdsU = Array.from(idsUnidadesExcluidas);
+      const { error: delErrU } = await supabaseClient.from('unidades_mensais').delete().in('id', arrIdsU);
+      if (delErrU) throw delErrU;
+      idsUnidadesExcluidas.clear();
+      alterouUnidades = true;
+    }
+    if (idsGastosExcluidos.size > 0) {
+      const arrIdsG = Array.from(idsGastosExcluidos);
+      const { error: delErrG } = await supabaseClient.from('gastos_mensais').delete().in('id', arrIdsG);
+      if (delErrG) throw delErrG;
+      idsGastosExcluidos.clear();
+    }
+    if (idsContasExcluidos.size > 0) {
+      const arrIdsC = Array.from(idsContasExcluidos);
+      const { error: delErrC } = await supabaseClient.from('contas_mensais').delete().in('id', arrIdsC);
+      if (delErrC) throw delErrC;
+      idsContasExcluidos.clear();
+    }
 
-      // Sincroniza o Nº de Inscrição IPTU da unidade com o perfil do morador cadastrado
-      for (const u of unidades) {
-        if (u.apt && u.apt !== 'Sem_Nome') {
-          const perf = buscarPerfilMoradorPorApt(u.apt);
-          if (perf && (perf.inscricao_iptu || '') !== u.inscricao_iptu) {
-            await supabaseClient
-              .from('perfis')
-              .update({ inscricao_iptu: u.inscricao_iptu })
-              .eq('id', perf.id);
-            perf.inscricao_iptu = u.inscricao_iptu;
+    // 2. Unidades: só envia linhas novas ou modificadas, preservando IDs e uploads paralelos de moradores!
+    const unidadesParaAtualizar = registrosUnidades.filter(r => r.rowId && r.dirty);
+    const unidadesNovas = registrosUnidades.filter(r => !r.rowId);
+
+    if (unidadesParaAtualizar.length > 0) {
+      const idsCheck = unidadesParaAtualizar.map(r => r.rowId);
+      const { data: atuaisBanco, error: errFetchAtual } = await supabaseClient
+        .from('unidades_mensais')
+        .select('*')
+        .in('id', idsCheck);
+      if (errFetchAtual) throw errFetchAtual;
+      const mapaBanco = new Map((atuaisBanco || []).map(row => [String(row.id), row]));
+
+      for (const rec of unidadesParaAtualizar) {
+        const atual = mapaBanco.get(String(rec.rowId));
+        if (atual && !rec.pixAcao) {
+          const tsBanco = atual.atualizado_em ? Date.parse(atual.atualizado_em) : 0;
+          const tsLocal = rec.atualizadoEmLocal ? Date.parse(rec.atualizadoEmLocal) : 0;
+          if (atual.status_pix === 'em_analise' && tsBanco > tsLocal) {
+            // Morador enviou comprovante em paralelo enquanto o admin editava outra coluna:
+            // preserva os dados de pagamento do morador para não perder o comprovante!
+            rec.payload.valor1 = atual.valor1;
+            rec.payload.modo1 = atual.modo1;
+            rec.payload.valor2 = atual.valor2;
+            rec.payload.modo2 = atual.modo2;
+            rec.payload.data_pagto = atual.data_pagto;
+            rec.payload.comprovante_url1 = atual.comprovante_url1;
+            rec.payload.comprovante_url2 = atual.comprovante_url2;
+            rec.payload.nome_pix1 = atual.nome_pix1;
+            rec.payload.nome_pix2 = atual.nome_pix2;
+            rec.payload.status_pix = atual.status_pix;
+            if (schemaEnviadoEmDisponivel && atual.enviado_em) {
+              rec.payload.enviado_em = atual.enviado_em;
+            }
+            if (schemaAcrescimoPixUnidadeDisponivel && atual.acrescimo_pix !== undefined) {
+              rec.payload.acrescimo_pix = atual.acrescimo_pix;
+            }
+            houveConflitoMorador = true;
           }
+        }
+
+        if (atual) {
+          const { data: updated, error: errUpd } = await supabaseClient
+            .from('unidades_mensais')
+            .update(rec.payload)
+            .eq('id', rec.rowId)
+            .select('*')
+            .single();
+          if (errUpd) throw errUpd;
+          if (updated) {
+            rec.linha.setAttribute('data-atualizadoem', updated.atualizado_em || '');
+            rec.linha.setAttribute('data-enviadoem', updated.enviado_em || '');
+          }
+        } else {
+          // Linha foi removida externamente; recria com upsert seguro por (chave_mes, apt)
+          const { data: reinserted, error: errRe } = await supabaseClient
+            .from('unidades_mensais')
+            .upsert(rec.payload, { onConflict: 'chave_mes,apt' })
+            .select('*')
+            .single();
+          if (errRe) throw errRe;
+          if (reinserted) {
+            rec.linha.setAttribute('data-id', String(reinserted.id));
+            rec.linha.setAttribute('data-atualizadoem', reinserted.atualizado_em || '');
+            rec.linha.setAttribute('data-enviadoem', reinserted.enviado_em || '');
+          }
+        }
+        rec.linha.setAttribute('data-dirty', '0');
+        rec.linha.setAttribute('data-pixacao', '0');
+        alterouUnidades = true;
+      }
+    }
+
+    if (unidadesNovas.length > 0) {
+      const { data: insertedRows, error: errInsU } = await supabaseClient
+        .from('unidades_mensais')
+        .upsert(unidadesNovas.map(r => r.payload), { onConflict: 'chave_mes,apt' })
+        .select('*');
+      if (errInsU) throw errInsU;
+      const mapaIns = new Map((insertedRows || []).map(row => [String(row.apt || '').trim().toLowerCase(), row]));
+      unidadesNovas.forEach(rec => {
+        const salvo = mapaIns.get(String(rec.payload.apt || '').trim().toLowerCase());
+        if (salvo) {
+          rec.linha.setAttribute('data-id', String(salvo.id));
+          rec.linha.setAttribute('data-atualizadoem', salvo.atualizado_em || '');
+          rec.linha.setAttribute('data-enviadoem', salvo.enviado_em || '');
+        }
+        rec.linha.setAttribute('data-dirty', '0');
+        rec.linha.setAttribute('data-pixacao', '0');
+      });
+      alterouUnidades = true;
+    }
+
+    // Sincroniza Nº de Inscrição IPTU da unidade com o perfil do morador cadastrado
+    for (const rec of registrosUnidades) {
+      const u = rec.payload;
+      if (u.apt && u.apt !== 'Sem_Nome' && rec.dirty) {
+        const perf = buscarPerfilMoradorPorApt(u.apt);
+        if (perf && (perf.inscricao_iptu || '') !== u.inscricao_iptu) {
+          const { error: errPerfIptu } = await supabaseClient
+            .from('perfis')
+            .update({ inscricao_iptu: u.inscricao_iptu })
+            .eq('id', perf.id);
+          if (errPerfIptu) throw errPerfIptu;
+          perf.inscricao_iptu = u.inscricao_iptu;
         }
       }
     }
 
-    await supabaseClient.from('gastos_mensais').delete().eq('chave_mes', chave);
-    if (gastos.length > 0) {
-      const { error: errG } = await supabaseClient.from('gastos_mensais').insert(gastos);
-      if (errG) throw errG;
+    // 3. Gastos: update / insert incremental por id
+    const gastosUpd = registrosGastos.filter(r => r.rowId && r.dirty);
+    const gastosIns = registrosGastos.filter(r => !r.rowId);
+    for (const rec of gastosUpd) {
+      const { error: errGUpd } = await supabaseClient.from('gastos_mensais').update(rec.payload).eq('id', rec.rowId);
+      if (errGUpd) throw errGUpd;
+      rec.linha.setAttribute('data-dirty', '0');
+    }
+    if (gastosIns.length > 0) {
+      const { data: gSalvos, error: errGIns } = await supabaseClient
+        .from('gastos_mensais')
+        .insert(gastosIns.map(r => r.payload))
+        .select('*');
+      if (errGIns) throw errGIns;
+      gastosIns.forEach((rec, i) => {
+        if (gSalvos && gSalvos[i]) rec.linha.setAttribute('data-id', String(gSalvos[i].id));
+        rec.linha.setAttribute('data-dirty', '0');
+      });
     }
 
-    await supabaseClient.from('contas_mensais').delete().eq('chave_mes', chave);
-    if (contas.length > 0) {
-      const { error: errC } = await supabaseClient.from('contas_mensais').insert(contas);
-      if (errC) throw errC;
+    // 4. Contas: update / insert incremental por id
+    const contasUpd = registrosContas.filter(r => r.rowId && r.dirty);
+    const contasIns = registrosContas.filter(r => !r.rowId);
+    for (const rec of contasUpd) {
+      const { error: errCUpd } = await supabaseClient.from('contas_mensais').update(rec.payload).eq('id', rec.rowId);
+      if (errCUpd) throw errCUpd;
+      rec.linha.setAttribute('data-dirty', '0');
+    }
+    if (contasIns.length > 0) {
+      const { data: cSalvas, error: errCIns } = await supabaseClient
+        .from('contas_mensais')
+        .insert(contasIns.map(r => r.payload))
+        .select('*');
+      if (errCIns) throw errCIns;
+      contasIns.forEach((rec, i) => {
+        if (cSalvas && cSalvas[i]) rec.linha.setAttribute('data-id', String(cSalvas[i].id));
+        rec.linha.setAttribute('data-dirty', '0');
+      });
     }
 
-    chavePixAtualGlobal = chavePix || PIX_PADRAO_CHAVE;
-    beneficiarioPixAtualGlobal = beneficiarioPix || PIX_PADRAO_BENEFICIARIO;
+    // 5. Configurações globais e mensais (Pix, IPTU, Locador/Recibo, WhatsApp, Vencimento)
+    chavePixAtualGlobal = chavePix;
+    beneficiarioPixAtualGlobal = beneficiarioPix;
+    locadorNomeAtualGlobal = locadorNome;
+    locadorCpfAtualGlobal = locadorCpf;
+    whatsappNomeAtualGlobal = whatsappNome || 'Administração';
+    whatsappNumeroAtualGlobal = whatsappNumero;
+    configReciboAtual = {
+      locador: locadorNomeAtualGlobal || 'Administração',
+      cpf: locadorCpfAtualGlobal,
+      beneficiarioPix: beneficiarioPixAtualGlobal
+    };
 
     const cfgRowMes = { chave_mes: chave, chave_pix: chavePix, beneficiario_pix: beneficiarioPix, cpf_dono: cpfDono };
     const cfgRowGlobal = { chave_mes: 'global', chave_pix: chavePix, beneficiario_pix: beneficiarioPix, cpf_dono: cpfDono };
+    if (schemaConfigContatoDisponivel) {
+      cfgRowMes.locador_nome = locadorNome;
+      cfgRowMes.locador_cpf = locadorCpf;
+      cfgRowMes.whatsapp_nome = whatsappNome;
+      cfgRowMes.whatsapp_numero = whatsappNumero;
+      cfgRowGlobal.locador_nome = locadorNome;
+      cfgRowGlobal.locador_cpf = locadorCpf;
+      cfgRowGlobal.whatsapp_nome = whatsappNome;
+      cfgRowGlobal.whatsapp_numero = whatsappNumero;
+    }
     if (schemaConfigVencimentoDisponivel) {
       cfgRowMes.dia_vencimento = configVencimentoAtual.diaVencimento;
       cfgRowMes.dia_inicio_aviso = configVencimentoAtual.diaInicioAviso;
@@ -2424,17 +3381,64 @@ async function salvarEstado() {
       cfgRowGlobal.inicio_multa_ano = configVencimentoAtual.inicioMultaAno;
       cfgRowGlobal.inicio_multa_mes = configVencimentoAtual.inicioMultaMes;
     }
-
-    await supabaseClient.from('config_mensal').upsert([cfgRowMes, cfgRowGlobal]);
-
-    if (schemaMultaAtrasoDisponivel) {
-      await sincronizarMultasAtrasoNoBanco(chave);
+    acrescimoPixTipoGlobal = acrescTipoForm;
+    acrescimoPixValorGlobal = acrescValorForm;
+    try {
+      localStorage.setItem(CHAVE_LOCAL_ACRESCIMO_PIX, JSON.stringify({
+        tipo: acrescimoPixTipoGlobal,
+        valor: acrescimoPixValorGlobal
+      }));
+    } catch (e) {}
+    if (schemaAcrescimoPixConfigDisponivel) {
+      cfgRowMes.acrescimo_pix_tipo = acrescimoPixTipoGlobal;
+      cfgRowMes.acrescimo_pix_valor = acrescimoPixValorGlobal;
+      cfgRowGlobal.acrescimo_pix_tipo = acrescimoPixTipoGlobal;
+      cfgRowGlobal.acrescimo_pix_valor = acrescimoPixValorGlobal;
     }
 
+    const { error: errCfg } = await supabaseClient.from('config_mensal').upsert([cfgRowMes, cfgRowGlobal]);
+    if (errCfg) throw errCfg;
+    atualizarPreviewAcrescimoPixAdmin();
+
+    // 6. Só agora remove comprovantes substituídos/excluídos do Storage (zero perda em caso de erro no DB)
+    if (arquivosComprovantesPendentesRemocao.size > 0) {
+      const listaRemover = Array.from(arquivosComprovantesPendentesRemocao);
+      const { error: errStor } = await supabaseClient.storage.from('comprovantes').remove(listaRemover);
+      if (errStor) {
+        console.warn('Aviso ao limpar arquivos no Storage:', errStor.message);
+      } else {
+        arquivosComprovantesPendentesRemocao.clear();
+      }
+    }
+
+    if (schemaMultaAtrasoDisponivel && (alterouUnidades || alterouAcrescimoPix)) {
+      await sincronizarMultasAtrasoNoBanco(alterouAcrescimoPix ? null : chave);
+    }
+
+    temAlteracoesPendentesSalvar = false;
     setStatusSync('sync-ok', '☁️ Salvo na nuvem (' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + ')');
+
+    if (houveConflitoMorador) {
+      mostrarToast('ℹ️ Um morador enviou comprovante Pix enquanto você editava. O comprovante dele foi preservado — clique em Atualizar para ver os dados novos.', 'info', 6000);
+    }
+
+    // Atualiza cache da aba Cobranças caso unidades tenham mudado (evita IDs desatualizados)
+    if (alterouUnidades) {
+      carregarCobrancasAdmin();
+    }
+    return true;
   } catch (err) {
     console.error(err);
+    temAlteracoesPendentesSalvar = true;
     setStatusSync('sync-err', '⚠️ Erro ao salvar: ' + err.message);
+    mostrarToast('Erro ao salvar alterações na nuvem: ' + err.message, 'error', 6000);
+    return false;
+  } finally {
+    salvandoEstadoAgora = false;
+    if (reexecutarSalvarAposAtual) {
+      reexecutarSalvarAposAtual = false;
+      salvarEstado();
+    }
   }
 }
 
@@ -3005,7 +4009,11 @@ async function gerarLinkConviteMorador(event) {
     const token = gerarTokenAleatorio();
     const chaveMes = ObterChaveAtual();
 
-    const { error } = await supabaseClient.from('convites_cadastro').insert({
+    const diasExpRaw = parseInt(document.getElementById('conviteDiasExpiracao')?.value, 10) || 7;
+    const diasExp = Math.min(Math.max(diasExpRaw, 1), 90);
+    const expiraEm = new Date(Date.now() + diasExp * 86400000).toISOString();
+
+    const payloadConvite = {
       token,
       apt,
       morador,
@@ -3017,7 +4025,17 @@ async function gerarLinkConviteMorador(event) {
       valor_total: valorTotal,
       chave_mes_inicial: chaveMes,
       usado: false
-    });
+    };
+    if (schemaConviteExpiraDisponivel) {
+      payloadConvite.expira_em = expiraEm;
+    }
+
+    let { error } = await supabaseClient.from('convites_cadastro').insert(payloadConvite);
+    if (error && String(error.message || '').toLowerCase().includes('expira_em')) {
+      schemaConviteExpiraDisponivel = false;
+      delete payloadConvite.expira_em;
+      ({ error } = await supabaseClient.from('convites_cadastro').insert(payloadConvite));
+    }
 
     if (error) throw error;
 
@@ -3113,16 +4131,33 @@ async function carregarConvitesAdmin() {
 
   if (error) return;
 
+  if ((convites || []).some(c => 'expira_em' in c)) {
+    schemaConviteExpiraDisponivel = true;
+  }
+
   tbody.innerHTML = '';
   if (!convites || convites.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#7f8c8d; padding:15px;">Nenhum link de convite gerado ainda.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#7f8c8d; padding:15px;">Nenhum link de convite gerado ainda.</td></tr>';
     return;
   }
 
   convites.forEach(c => {
     const link = montarUrlConvite(c.token);
+    const expirado = !c.usado && !!c.expira_em && (Date.parse(c.expira_em) < Date.now());
+    const validadeTxt = c.usado
+      ? '-'
+      : (c.expira_em
+        ? `${new Date(c.expira_em).toLocaleDateString('pt-BR')}${expirado ? ' (expirado)' : ''}`
+        : 'Sem prazo');
+
     const tr = document.createElement('tr');
     if (c.usado) tr.classList.add('linha-paga');
+
+    const statusHtml = c.usado
+      ? `<span class="status-texto status-pago">🟢 Ativado (${escapeHtml(c.email_cadastrado)})</span>`
+      : (expirado
+        ? `<span class="badge-convite-expirado">⌛ Expirado</span>`
+        : `<span class="status-texto status-analise">🟡 Aguardando Cadastro</span>`);
 
     tr.innerHTML = `
       <td><strong>${escapeHtml(c.apt)}</strong></td>
@@ -3132,16 +4167,13 @@ async function carregarConvitesAdmin() {
         ${formatarMoeda(c.valor_aluguel)} + ${formatarMoeda(c.valor_condominio)} = 
         <strong style="color:#1e8449;">${formatarMoeda(c.valor_total)}</strong>
       </td>
-      <td>
-        ${c.usado
-          ? `<span class="status-texto status-pago">🟢 Ativado (${escapeHtml(c.email_cadastrado)})</span>`
-          : `<span class="status-texto status-analise">🟡 Aguardando Cadastro</span>`
-        }
-      </td>
+      <td style="font-size:12px; color:${expirado ? '#922b21' : '#555'};">${escapeHtml(validadeTxt)}</td>
+      <td>${statusHtml}</td>
       <td>
         <div class="acoes-cell">
-          ${!c.usado ? `<button type="button" class="btn-copy" style="padding:5px 9px; font-size:11px;" onclick="copiarTextoLink('${escapeHtml(link)}')">📋 Copiar</button>` : ''}
-          ${!c.usado ? `<button type="button" class="btn-add" style="padding:5px 9px; font-size:11px;" onclick="enviarConviteWhatsApp('${escapeHtml(link)}', '${escapeHtml(c.celular || '')}', '${escapeHtml(c.morador || '')}', '${escapeHtml(c.apt || '')}')">📲 WhatsApp</button>` : ''}
+          ${(!c.usado && !expirado) ? `<button type="button" class="btn-copy" style="padding:5px 9px; font-size:11px;" onclick="copiarTextoLink('${escapeJsAttr(link)}')">📋 Copiar</button>` : ''}
+          ${(!c.usado && !expirado) ? `<button type="button" class="btn-add" style="padding:5px 9px; font-size:11px;" onclick="enviarConviteWhatsApp('${escapeJsAttr(link)}', '${escapeJsAttr(c.celular || '')}', '${escapeJsAttr(c.morador || '')}', '${escapeJsAttr(c.apt || '')}')">📲 WhatsApp</button>` : ''}
+          ${(expirado && schemaConviteExpiraDisponivel) ? `<button type="button" class="btn-warning" style="padding:5px 9px; font-size:11px;" onclick="renovarConvite(${c.id})">🔄 +7 dias</button>` : ''}
           <button type="button" class="btn-danger" style="padding:5px 9px; font-size:11px;" onclick="excluirConvite(${c.id})">Excluir</button>
         </div>
       </td>
@@ -3154,6 +4186,21 @@ async function excluirConvite(id) {
   if (!confirm('Deseja excluir este link de convite?')) return;
   const { error } = await supabaseClient.from('convites_cadastro').delete().eq('id', id);
   if (!error) await carregarConvitesAdmin();
+}
+
+async function renovarConvite(id) {
+  if (!schemaConviteExpiraDisponivel) return;
+  const novaValidade = new Date(Date.now() + 7 * 86400000).toISOString();
+  const { error } = await supabaseClient
+    .from('convites_cadastro')
+    .update({ expira_em: novaValidade })
+    .eq('id', id);
+  if (error) {
+    mostrarToast('Erro ao renovar convite: ' + error.message, 'error');
+    return;
+  }
+  mostrarToast('✅ Validade do convite renovada por mais 7 dias!');
+  await carregarConvitesAdmin();
 }
 
 async function carregarListaPerfis() {
@@ -3192,7 +4239,7 @@ async function carregarListaPerfis() {
     const celulaTelefone = isAdmin
       ? '<span style="color:#95a5a6;">-</span>'
       : `<div style="display:flex; gap:5px; align-items:center;">
-          <input type="tel" id="perfilCelular_${p.id}" value="${escapeHtml(telFormatado)}" placeholder="(32) 99999-8888" style="min-width: 125px; padding: 6px 8px; font-size: 12px;">
+          <input type="tel" id="perfilCelular_${p.id}" value="${escapeHtml(telFormatado)}" placeholder="(DD) 90000-0000" style="min-width: 125px; padding: 6px 8px; font-size: 12px;">
           ${p.celular ? `<a href="${montarLinkWhatsapp(p.celular, `Olá${p.morador ? ' ' + p.morador : ''}!`)}" target="_blank" rel="noopener noreferrer" class="btn-copy" style="padding: 6px 9px; font-size: 11px; text-decoration: none;" title="Abrir conversa no WhatsApp">📲</a>` : ''}
         </div>`;
 
@@ -3208,8 +4255,8 @@ async function carregarListaPerfis() {
       <td>
         ${!isAdmin ? `<div class="acoes-cell">
           <button type="button" class="btn-add" style="padding:5px 9px; font-size:11px;" title="Salvar Data de Entrada, Inscrição IPTU e Celular" onclick="salvarDadosPerfil('${p.id}')">💾 Salvar</button>
-          <button type="button" class="btn-copy" style="padding:5px 9px; font-size:11px;" onclick="selecionarUnidadeParaReajuste('${escapeHtml(p.apt)}')">📈 Reajustar</button>
-          <button class="btn-danger" style="padding:5px 9px; font-size:11px;" onclick="removerPerfilMorador('${p.id}', '${escapeHtml(p.usuario)}')">Remover</button>
+          <button type="button" class="btn-copy" style="padding:5px 9px; font-size:11px;" onclick="selecionarUnidadeParaReajuste('${escapeJsAttr(p.apt)}')">📈 Reajustar</button>
+          <button class="btn-danger" style="padding:5px 9px; font-size:11px;" onclick="removerPerfilMorador('${escapeJsAttr(p.id)}', '${escapeJsAttr(p.usuario)}')">Remover</button>
         </div>` : '-'}
       </td>
     `;
@@ -3537,17 +4584,24 @@ A partir de ${formatarChaveMesLegivel(chaveInicio)}?`;
         if (!u.pago) {
           const multaAtual = parseFloat(u.valor_multa) || 0;
           const multaAtrasoAtual = parseFloat(u.multa_atraso) || 0;
-          const novoTotalComMulta = novoBaseTotal + multaAtual + multaAtrasoAtual;
-          const novoValor1 = (parseFloat(u.valor2) || 0) === 0 ? novoTotalComMulta : u.valor1;
+          const acrescimoPixAtual = u.status_pix === 'em_analise'
+            ? (parseFloat(u.acrescimo_pix) || 0)
+            : (usaMetodoPix(u.modo1, u.modo2) ? calcularAcrescimoPix(novoBaseTotal) : 0);
+          const novoTotalComMulta = novoBaseTotal + multaAtual + multaAtrasoAtual + acrescimoPixAtual;
+          const novoValor1 = (u.status_pix !== 'em_analise' && (parseFloat(u.valor2) || 0) === 0) ? novoTotalComMulta : u.valor1;
 
+          const payloadReaj = {
+            valor_aluguel: alvo.novoAluguel,
+            valor_condominio: alvo.novoCondominio,
+            valor: novoTotalComMulta,
+            valor1: novoValor1
+          };
+          if (schemaAcrescimoPixUnidadeDisponivel) {
+            payloadReaj.acrescimo_pix = acrescimoPixAtual;
+          }
           await supabaseClient
             .from('unidades_mensais')
-            .update({
-              valor_aluguel: alvo.novoAluguel,
-              valor_condominio: alvo.novoCondominio,
-              valor: novoTotalComMulta,
-              valor1: novoValor1
-            })
+            .update(payloadReaj)
             .eq('id', u.id);
         }
       }
@@ -3621,10 +4675,15 @@ async function salvarDadosPerfil(id) {
         if (inpRowIptu) inpRowIptu.value = novaIptu;
       }
     });
-    await supabaseClient
+    const { error: errSyncIptu } = await supabaseClient
       .from('unidades_mensais')
       .update({ inscricao_iptu: novaIptu })
       .ilike('apt', perf.apt.trim());
+    if (errSyncIptu) {
+      mostrarToast('Perfil salvo, mas aviso ao sincronizar IPTU nos lançamentos: ' + errSyncIptu.message, 'warning');
+      await carregarListaPerfis();
+      return;
+    }
   }
 
   mostrarToast('✅ Dados do morador e do imóvel (Data de Entrada, Inscrição IPTU e Celular) salvos com sucesso!');
@@ -3632,12 +4691,27 @@ async function salvarDadosPerfil(id) {
 }
 
 async function removerPerfilMorador(id, usuario) {
-  if (!confirm(`Remover o acesso do usuário "${usuario}"?`)) return;
-  const { error } = await supabaseClient.from('perfis').delete().eq('id', id);
-  if (error) {
-    mostrarToast('Erro ao remover: ' + error.message);
-  } else {
+  if (!confirm(`Remover permanentemente o acesso e a conta de login de "${usuario}"?`)) return;
+  try {
+    const { data, error } = await supabaseClient.rpc('excluir_morador_completo', { p_user_id: id });
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('could not find the function') || msg.includes('excluir_morador_completo') || error.code === '42883') {
+        const fallback = await supabaseClient.from('perfis').delete().eq('id', id);
+        if (fallback.error) throw fallback.error;
+        mostrarToast('⚠️ Perfil removido, mas o login ainda existe em Auth. Execute sql_seguranca_integridade.sql para habilitar exclusão completa.', 'warning', 6500);
+        await carregarListaPerfis();
+        return;
+      }
+      throw error;
+    }
+    if (data && data.sucesso === false) {
+      throw new Error(data.erro || 'Não foi possível excluir o usuário.');
+    }
+    mostrarToast(`✅ Conta "${usuario}" removida completamente (perfis + Auth)!`);
     await carregarListaPerfis();
+  } catch (err) {
+    mostrarToast('Erro ao remover usuário: ' + err.message, 'error');
   }
 }
 
@@ -3742,7 +4816,8 @@ async function exportarBackupJson() {
       valor: String(u.valor),
       valor1: String(u.valor1), modo1: u.modo1, valor2: String(u.valor2 || ''), modo2: u.modo2,
       dataPagto: u.data_pagto, modo: u.modo1, pago: u.pago, impresso: u.impresso,
-      nomePix1: u.nome_pix1, nomePix2: u.nome_pix2
+      nomePix1: u.nome_pix1, nomePix2: u.nome_pix2,
+      acrescimoPix: String(u.acrescimo_pix || '')
     });
   });
 
@@ -3777,7 +4852,7 @@ async function exportarBackupJson() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `backup_condominio_${new Date().toISOString().split('T')[0]}.json`;
+  a.download = `backup_condominio_${obterDataHojeSP().iso}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -3921,15 +4996,25 @@ function gerarCodigoAutenticacaoRecibo(semente) {
 }
 
 function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, anoSelect, valAluguel = 0, valCond = 0, valMulta = 0, extras = {}) {
+  if (!extras || extras.pago !== true) {
+    mostrarToast('Recibo de quitação bloqueado: confirme o pagamento ("Pago") antes de emitir.', 'warning', 4800);
+    return false;
+  }
+  const valorNum = parseFloat(valorTotal) || 0;
+  if (valorNum <= 0) {
+    mostrarToast('Informe um valor pago maior que zero antes de emitir o recibo.', 'warning', 4800);
+    return false;
+  }
+  valorTotal = valorNum;
   const valorFormatado = formatarMoeda(valorTotal);
   const valorExtenso = numeroParaExtenso(valorTotal);
-  const dataFormatada = dataInput ? formatarDataBR(dataInput) : formatarDataBR(new Date().toISOString().split('T')[0]);
+  const dataFormatada = dataInput ? formatarDataBR(dataInput) : formatarDataBR(obterDataHojeSP().iso);
   const moradorExibicao = (morador || '').trim() || 'Condômino / Locatário';
   const aptExibicao = (nomeApt || '').trim() || 'Unidade Residencial';
 
-  const locadorNome = (extras.locador || ADMIN_PADRAO_NOME).trim();
-  const cpfLocadorFmt = formatarCpfBR(extras.cpfLocador || ADMIN_PADRAO_CPF);
-  const favPixNome = (extras.beneficiarioPix || configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO).trim();
+  const locadorNome = (extras.locador || locadorNomeAtualGlobal || 'Administração').trim();
+  const cpfLocadorFmt = formatarCpfBR(extras.cpfLocador || locadorCpfAtualGlobal || '');
+  const favPixNome = (extras.beneficiarioPix || beneficiarioPixAtualGlobal || configReciboAtual.beneficiarioPix || '').trim();
 
   // Formas de pagamento detalhadas
   const partesPagto = [];
@@ -3955,8 +5040,9 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
   const valMultaAtraso = parseFloat(extras.multaAtraso) || 0;
   const pctMultaAtraso = parseFloat(extras.pctMultaAtraso) || 0;
   const diasAtrasoRec = parseInt(extras.diasAtraso, 10) || 0;
+  const valAcrescimoPix = parseFloat(extras.acrescimoPix) || 0;
   let linhasTabelaHtml = '';
-  const somaComponentes = (parseFloat(valAluguel) || 0) + (parseFloat(valCond) || 0) + (parseFloat(valMulta) || 0) + valMultaAtraso;
+  const somaComponentes = (parseFloat(valAluguel) || 0) + (parseFloat(valCond) || 0) + (parseFloat(valMulta) || 0) + valMultaAtraso + valAcrescimoPix;
   if (somaComponentes > 0) {
     if ((parseFloat(valAluguel) || 0) > 0) {
       linhasTabelaHtml += `<tr><td>Aluguel Mensal (${escapeHtml(nomeMes)}/${escapeHtml(anoSelect)})</td><td class="val-col">${formatarMoeda(valAluguel)}</td></tr>`;
@@ -3972,6 +5058,9 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
         ? `Multa por Atraso (${pctMultaAtraso.toFixed(2).replace('.', ',')}%${diasAtrasoRec > 0 ? ' — ' + diasAtrasoRec + ' dia(s) após venc.' : ''})`
         : 'Multa por Atraso';
       linhasTabelaHtml += `<tr><td>${escapeHtml(descAtraso)}</td><td class="val-col">${formatarMoeda(valMultaAtraso)}</td></tr>`;
+    }
+    if (valAcrescimoPix > 0) {
+      linhasTabelaHtml += `<tr><td>Acréscimo — Pagamento via Pix</td><td class="val-col">${formatarMoeda(valAcrescimoPix)}</td></tr>`;
     }
     const diferenca = Math.round((valorTotal - somaComponentes) * 100) / 100;
     if (Math.abs(diferenca) >= 0.01) {
@@ -3998,12 +5087,14 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
     dataValidacaoTexto = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
   }
 
-  const nomeArquivoPdf = `Recibo_${aptLimpoCod}_${nomeMes}_${anoSelect}.pdf`;
+  const nomeMesCod = String(nomeMes || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const anoCod = String(anoSelect || '').replace(/[^0-9]/g, '');
+  const nomeArquivoPdf = `Recibo_${aptLimpoCod}_${nomeMesCod}_${anoCod}.pdf`;
 
   const janelaRecibo = window.open('', '_blank', 'width=880,height=780');
   if (!janelaRecibo) {
     mostrarToast('O navegador bloqueou a janela do recibo. Permita pop-ups para este site e tente novamente.', 'warning');
-    return;
+    return false;
   }
 
   const htmlRecibo = `<!DOCTYPE html>
@@ -4286,7 +5377,7 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
     <div class="recibo-topo">
       <div>
         <h1>Recibo de Quitação</h1>
-        <div class="recibo-sub">Aluguel e Condomínio • Rio Pomba — MG • <strong>${escapeHtml(numeroRecibo)}</strong></div>
+        <div class="recibo-sub">Aluguel e Condomínio • <strong>${escapeHtml(numeroRecibo)}</strong></div>
       </div>
       <div class="status-selo-topo">✅ PAGO / QUITADO</div>
     </div>
@@ -4373,7 +5464,7 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
       btn.textContent = '⏳ Gerando PDF...';
       html2pdf().set({
         margin: [10, 10, 10, 10],
-        filename: '${nomeArquivoPdf}',
+        filename: ${JSON.stringify(nomeArquivoPdf)},
         image: { type: 'jpeg', quality: 0.98 },
         html2canvas: { scale: 2, useCORS: true },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
@@ -4392,13 +5483,21 @@ function abrirJanelaRecibo(nomeApt, morador, valorTotal, dataInput, nomeMes, ano
 
   janelaRecibo.document.write(htmlRecibo);
   janelaRecibo.document.close();
+  return true;
 }
 
-function gerarReciboLinha(btn) {
+async function gerarReciboLinha(btn) {
   const tr = btn.closest('tr');
+  if (!tr) return;
+  const pago = tr.querySelector('.check-pago')?.checked || false;
+  if (!pago) {
+    mostrarToast('Marque a unidade como "Pago" antes de emitir o recibo de quitação.', 'warning', 4800);
+    return;
+  }
+
   const inputsTexto = tr.querySelectorAll('input[type="text"]');
-  const nomeApt = inputsTexto[0].value;
-  const morador = inputsTexto[1].value;
+  const nomeApt = inputsTexto[0].value.trim();
+  const morador = inputsTexto[1].value.trim();
 
   const valAluguel = parseFloat(tr.querySelector('.valor-aluguel')?.value) || 0;
   const valCond = parseFloat(tr.querySelector('.valor-condominio')?.value) || 0;
@@ -4408,46 +5507,81 @@ function gerarReciboLinha(btn) {
   const v2 = parseFloat(tr.querySelector('.valor-2').value) || 0;
   const m2 = tr.querySelector('.modo-2')?.value || '';
   const vTotal = parseFloat(tr.querySelector('.valor-total').value) || 0;
-  const valorTotalParaRecibo = (v1 + v2) > 0 ? (v1 + v2) : vTotal;
+  const somaPagto = Math.round((v1 + v2) * 100) / 100;
+  const valorTotalParaRecibo = somaPagto > 0 ? somaPagto : vTotal;
+
+  if (valorTotalParaRecibo <= 0) {
+    mostrarToast('Informe um valor pago maior que zero antes de emitir o recibo.', 'warning', 4800);
+    return;
+  }
 
   const dataInput = tr.querySelector('input[type="date"]').value;
+  if (!dataInput) {
+    mostrarToast('Preencha a Data de Pagamento antes de emitir o recibo de quitação.', 'warning', 4800);
+    return;
+  }
+
+  if (vTotal > 0 && somaPagto > 0 && (somaPagto + 0.01) < vTotal) {
+    const prosseguirParcial = confirm(
+      `Atenção: o valor pago informado (${formatarMoeda(somaPagto)}) é MENOR que o Total da unidade (${formatarMoeda(vTotal)}).\n\n` +
+      `Deseja emitir o recibo mesmo assim com o valor de ${formatarMoeda(somaPagto)}?`
+    );
+    if (!prosseguirParcial) return;
+  }
+
+  // Se houver alteração ainda não gravada (ex.: marcou "Pago?" agora), salva no Supabase antes de emitir
+  if (tr.getAttribute('data-dirty') === '1' || !tr.getAttribute('data-id') || timerAutoSave) {
+    const salvou = await salvarEstadoImediato();
+    if (!salvou) {
+      mostrarToast('Não foi possível emitir o recibo porque houve erro ao salvar as alterações na nuvem.', 'error', 5500);
+      return;
+    }
+  }
+
   const mesIndex = document.getElementById('mesSelect').value;
   const anoSelect = document.getElementById('anoSelect').value;
 
-  const benefPixAdmin = document.getElementById('beneficiarioPixGlobal')?.value.trim() || configReciboAtual.beneficiarioPix || PIX_PADRAO_BENEFICIARIO;
+  const benefPixAdmin = document.getElementById('beneficiarioPixGlobal')?.value.trim() || beneficiarioPixAtualGlobal || '';
+  const locNomeAdmin = document.getElementById('locadorNomeGlobal')?.value.trim() || locadorNomeAtualGlobal || 'Administração';
+  const locCpfAdmin = formatarCpfBR(document.getElementById('locadorCpfGlobal')?.value.trim() || locadorCpfAtualGlobal || '');
 
-  abrirJanelaRecibo(
+  const abriu = abrirJanelaRecibo(
     nomeApt, morador, valorTotalParaRecibo, dataInput, nomesMeses[mesIndex], anoSelect,
     valAluguel, valCond, valMulta,
     {
+      pago: true,
       modo1: m1,
       valor1: v1,
       modo2: m2,
       valor2: v2,
-      locador: ADMIN_PADRAO_NOME,
-      cpfLocador: ADMIN_PADRAO_CPF,
+      locador: locNomeAdmin,
+      cpfLocador: locCpfAdmin,
       beneficiarioPix: benefPixAdmin,
+      atualizadoEm: tr.getAttribute('data-atualizadoem') || '',
       multaAtraso: parseFloat(tr.getAttribute('data-multaatraso')) || 0,
       pctMultaAtraso: parseFloat(tr.getAttribute('data-pctmultaatraso')) || 0,
-      diasAtraso: parseInt(tr.getAttribute('data-diasatraso'), 10) || 0
+      diasAtraso: parseInt(tr.getAttribute('data-diasatraso'), 10) || 0,
+      acrescimoPix: parseFloat(tr.getAttribute('data-acrescimopix')) || 0
     }
   );
+
+  if (!abriu) return;
 
   const checkImpresso = tr.querySelector('.check-impresso');
   if (checkImpresso && !checkImpresso.checked) {
     checkImpresso.checked = true;
+    tr.setAttribute('data-dirty', '1');
     atualizarStatusImpresso(checkImpresso);
     agendarSalvar();
   }
 }
 
 async function duplicarParaMesesSeguintes() {
-  const ano = parseInt(document.getElementById('anoSelect').value);
-  const mesIndex = parseInt(document.getElementById('mesSelect').value);
-  await salvarEstadoImediato();
-
-  if (mesIndex === 11) {
-    mostrarToast("Você já está em Dezembro.");
+  const ano = parseInt(document.getElementById('anoSelect').value, 10);
+  const mesIndex = parseInt(document.getElementById('mesSelect').value, 10);
+  const salvouOrigem = await salvarEstadoImediato();
+  if (!salvouOrigem) {
+    mostrarToast('Corrija e salve as alterações do mês atual antes de copiar para os próximos meses.', 'warning', 5500);
     return;
   }
 
@@ -4456,66 +5590,134 @@ async function duplicarParaMesesSeguintes() {
     supabaseClient.from('unidades_mensais').select('*').eq('chave_mes', chaveAtual),
     supabaseClient.from('contas_mensais').select('*').eq('chave_mes', chaveAtual)
   ]);
+  if (resU.error) { mostrarToast('Erro ao ler unidades do mês: ' + resU.error.message, 'error'); return; }
+  if (resC.error) { mostrarToast('Erro ao ler contas do mês: ' + resC.error.message, 'error'); return; }
 
   const unidadesOrigem = resU.data || [];
   const contasOrigem = resC.data || [];
 
   if (unidadesOrigem.length === 0) {
-    mostrarToast("Não há imóveis cadastrados neste mês para copiar.");
+    mostrarToast("Não há imóveis cadastrados neste mês para copiar.", 'warning');
     return;
   }
 
-  const nomeMesAtual = nomesMeses[mesIndex];
-  if (!confirm(`Deseja copiar a lista de imóveis e contas de ${nomeMesAtual} para os meses SEGUINTES de ${ano}?`)) return;
+  const destinos = [];
+  if (mesIndex === 11) {
+    destinos.push({ ano: ano + 1, mesIdx: 0, offsetMeses: 1 });
+  } else {
+    for (let m = mesIndex + 1; m < 12; m++) {
+      destinos.push({ ano, mesIdx: m, offsetMeses: m - mesIndex });
+    }
+  }
 
-  setStatusSync('sync-saving', '⏳ Copiando para os próximos meses...');
+  const nomeMesAtual = nomesMeses[mesIndex];
+  const textoDestino = mesIndex === 11
+    ? `Janeiro de ${ano + 1}`
+    : `os meses SEGUINTES de ${ano} (${nomesMeses[mesIndex + 1]} a Dezembro)`;
+
+  if (!confirm(
+    `Copiar imóveis e contas de ${nomeMesAtual}/${ano} para ${textoDestino}?\n\n` +
+    `Segurança ativada: unidades ou contas que JÁ existem (pagas, em análise ou editadas) NÃO serão apagadas nem sobrescritas.`
+  )) return;
+
+  setStatusSync('sync-saving', '⏳ Copiando com segurança...');
+
+  let unidadesCriadas = 0;
+  let unidadesPreservadas = 0;
+  let contasCriadas = 0;
+  let contasPreservadas = 0;
 
   try {
-    for (let m = mesIndex + 1; m < 12; m++) {
-      const chaveDestino = `${ano}_${m}`;
+    for (const dest of destinos) {
+      const chaveDestino = `${dest.ano}_${dest.mesIdx}`;
 
-      await supabaseClient.from('unidades_mensais').delete().eq('chave_mes', chaveDestino);
-      const novasUnidades = unidadesOrigem.map(item => {
+      const [resExistU, resExistC] = await Promise.all([
+        supabaseClient.from('unidades_mensais').select('apt').eq('chave_mes', chaveDestino),
+        supabaseClient.from('contas_mensais').select('nome').eq('chave_mes', chaveDestino)
+      ]);
+      if (resExistU.error) throw resExistU.error;
+      if (resExistC.error) throw resExistC.error;
+
+      const aptsExistentes = new Set((resExistU.data || []).map(r => String(r.apt || '').trim().toLowerCase()));
+      const contasExistentes = new Set((resExistC.data || []).map(r => String(r.nome || '').trim().toLowerCase()));
+
+      const novasUnidades = [];
+      unidadesOrigem.forEach(item => {
+        const keyApt = String(item.apt || '').trim().toLowerCase();
+        if (!keyApt || keyApt === 'sem_nome') return;
+        if (aptsExistentes.has(keyApt)) {
+          unidadesPreservadas++;
+          return;
+        }
+        aptsExistentes.add(keyApt);
         const baseSemMulta = ((parseFloat(item.valor_aluguel) || 0) + (parseFloat(item.valor_condominio) || 0)) > 0
           ? ((parseFloat(item.valor_aluguel) || 0) + (parseFloat(item.valor_condominio) || 0))
-          : Math.max((parseFloat(item.valor) || 0) - (parseFloat(item.valor_multa) || 0) - (parseFloat(item.multa_atraso) || 0), 0);
-        return {
-        chave_mes: chaveDestino,
-        apt: item.apt,
-        morador: item.morador,
-        inscricao_iptu: item.inscricao_iptu || '',
-        valor_aluguel: item.valor_aluguel || 0,
-        valor_condominio: item.valor_condominio || 0,
-        valor_multa: 0,
-        valor: baseSemMulta,
-        valor1: baseSemMulta,
-        modo1: '',
-        valor2: 0,
-        modo2: '',
-        data_pagto: '',
-        pago: false,
-        impresso: false,
-        nome_pix1: '',
-        nome_pix2: '',
-        comprovante_url1: '',
-        comprovante_url2: '',
-        status_pix: 'pendente',
-        obs_pix: ''
-      };
+          : Math.max((parseFloat(item.valor) || 0) - (parseFloat(item.valor_multa) || 0) - (parseFloat(item.multa_atraso) || 0) - (parseFloat(item.acrescimo_pix) || 0), 0);
+
+        const row = {
+          chave_mes: chaveDestino,
+          apt: item.apt,
+          morador: item.morador,
+          inscricao_iptu: item.inscricao_iptu || '',
+          valor_aluguel: item.valor_aluguel || 0,
+          valor_condominio: item.valor_condominio || 0,
+          valor_multa: 0,
+          valor: baseSemMulta,
+          valor1: baseSemMulta,
+          modo1: '',
+          valor2: 0,
+          modo2: '',
+          data_pagto: '',
+          pago: false,
+          impresso: false,
+          nome_pix1: '',
+          nome_pix2: '',
+          comprovante_url1: '',
+          comprovante_url2: '',
+          status_pix: 'pendente',
+          obs_pix: ''
+        };
+        if (schemaMultaAtrasoDisponivel) {
+          row.multa_atraso = 0;
+          row.pct_multa_atraso = 0;
+          row.dias_atraso = 0;
+          row.isentar_multa_atraso = false;
+        }
+        if (schemaEnviadoEmDisponivel) {
+          row.enviado_em = null;
+        }
+        if (schemaAcrescimoPixUnidadeDisponivel) {
+          row.acrescimo_pix = 0;
+        }
+        novasUnidades.push(row);
       });
-      await supabaseClient.from('unidades_mensais').insert(novasUnidades);
+
+      if (novasUnidades.length > 0) {
+        const { error: errInsU } = await supabaseClient
+          .from('unidades_mensais')
+          .upsert(novasUnidades, { onConflict: 'chave_mes,apt', ignoreDuplicates: true });
+        if (errInsU) throw errInsU;
+        unidadesCriadas += novasUnidades.length;
+      }
 
       if (contasOrigem.length > 0) {
-        await supabaseClient.from('contas_mensais').delete().eq('chave_mes', chaveDestino);
-        const novasContas = contasOrigem.map(item => {
+        const novasContas = [];
+        contasOrigem.forEach(item => {
+          const keyNome = String(item.nome || '').trim().toLowerCase();
+          if (!keyNome) return;
+          if (contasExistentes.has(keyNome)) {
+            contasPreservadas++;
+            return;
+          }
+          contasExistentes.add(keyNome);
           let novaData = '';
           if (item.data_vencimento) {
             const partes = item.data_vencimento.split('-');
             if (partes.length === 3) {
-              let anoOrig = parseInt(partes[0]);
-              let mesOrig = parseInt(partes[1]);
-              let diaOrig = parseInt(partes[2]);
-              let novoMes = mesOrig + (m - mesIndex);
+              const anoOrig = parseInt(partes[0], 10);
+              const mesOrig = parseInt(partes[1], 10);
+              const diaOrig = parseInt(partes[2], 10);
+              let novoMes = mesOrig + dest.offsetMeses;
               let novoAno = anoOrig;
               while (novoMes > 12) { novoMes -= 12; novoAno += 1; }
               const ultimoDia = new Date(novoAno, novoMes, 0).getDate();
@@ -4523,17 +5725,28 @@ async function duplicarParaMesesSeguintes() {
               novaData = `${novoAno}-${String(novoMes).padStart(2, '0')}-${String(diaDest).padStart(2, '0')}`;
             }
           }
-          return { chave_mes: chaveDestino, nome: item.nome, valor: 0, data_vencimento: novaData, pago: false };
+          novasContas.push({ chave_mes: chaveDestino, nome: item.nome, valor: 0, data_vencimento: novaData, pago: false });
         });
-        await supabaseClient.from('contas_mensais').insert(novasContas);
+
+        if (novasContas.length > 0) {
+          const { error: errInsC } = await supabaseClient.from('contas_mensais').insert(novasContas);
+          if (errInsC) throw errInsC;
+          contasCriadas += novasContas.length;
+        }
       }
     }
 
-    setStatusSync('sync-ok', '☁️ Copiado com sucesso!');
-    mostrarToast('Copiado com sucesso para os próximos meses de ' + ano + '!');
+    setStatusSync('sync-ok', '☁️ Copiado com segurança!');
+    mostrarToast(
+      `✅ Cópia concluída sem apagar dados existentes!\n` +
+      `Imóveis adicionados: ${unidadesCriadas} (preservados: ${unidadesPreservadas})\n` +
+      `Contas adicionadas: ${contasCriadas} (preservadas: ${contasPreservadas})`,
+      'success',
+      6000
+    );
   } catch (err) {
     setStatusSync('sync-err', '⚠️ Erro ao copiar');
-    mostrarToast('Erro ao copiar: ' + err.message);
+    mostrarToast('Erro ao copiar: ' + err.message, 'error', 6000);
   }
 }
 
@@ -4541,14 +5754,18 @@ function imprimirRelatorioPix() {
   const mesIndex = document.getElementById('mesSelect').value;
   const ano = document.getElementById('anoSelect').value;
   const nomeMes = nomesMeses[mesIndex];
-  const linhas = document.querySelectorAll('#tabelaCorpoComprovantes tr');
+  const linhas = Array.from(document.querySelectorAll('#tabelaCorpoComprovantes tr')).filter(tr => tr.querySelectorAll('td').length >= 4);
 
   if (linhas.length === 0) {
-    mostrarToast('Não há pagamentos em Pix cadastrados neste mês.');
+    mostrarToast('Não há comprovantes Pix anexados neste mês.');
     return;
   }
 
   const janelaRelatorio = window.open('', '_blank', 'width=900,height=700');
+  if (!janelaRelatorio) {
+    mostrarToast('O navegador bloqueou a janela de impressão. Permita pop-ups para este site.', 'warning');
+    return;
+  }
   let html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Relatório Pix - ${nomeMes}/${ano}</title>
     <style>
       body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
@@ -4716,7 +5933,7 @@ function renderizarDocumentosAdmin() {
         </div>
         <div class="acoes-cell">
           <button type="button" class="btn-copy" style="padding: 6px 12px; font-size: 12px;"
-            onclick="visualizarArquivoStorage('${escapeHtml(regimento.arquivo_url)}', 'Regimento Interno do Condomínio', 'documentos')">
+            onclick="visualizarArquivoStorage('${escapeJsAttr(regimento.arquivo_url)}', 'Regimento Interno do Condomínio', 'documentos')">
             👁️ Visualizar Regimento
           </button>
           <button type="button" class="btn-danger" style="padding: 6px 12px; font-size: 12px;"
@@ -4755,7 +5972,7 @@ function renderizarDocumentosAdmin() {
       <td>
         <div class="acoes-cell">
           <button type="button" class="btn-copy" style="padding: 5px 10px; font-size: 11px;"
-            onclick="visualizarArquivoStorage('${escapeHtml(c.arquivo_url)}', 'Contrato — Unidade ${escapeHtml(c.apt)}', 'documentos')">
+            onclick="visualizarArquivoStorage('${escapeJsAttr(c.arquivo_url)}', 'Contrato — Unidade ${escapeJsAttr(c.apt)}', 'documentos')">
             👁️ Ver Contrato
           </button>
           <button type="button" class="btn-danger" style="padding: 5px 10px; font-size: 11px;"
@@ -4926,7 +6143,7 @@ async function carregarDocumentosMorador() {
   if (regimento && regimento.arquivo_url) {
     boxReg.innerHTML = `
       <button type="button" class="btn-copy" style="padding: 11px 18px; font-size: 14px;"
-        onclick="visualizarArquivoStorage('${escapeHtml(regimento.arquivo_url)}', 'Regimento Interno do Condomínio', 'documentos')">
+        onclick="visualizarArquivoStorage('${escapeJsAttr(regimento.arquivo_url)}', 'Regimento Interno do Condomínio', 'documentos')">
         👁️ Visualizar / Baixar Regimento Interno
       </button>
     `;
@@ -4940,7 +6157,7 @@ async function carregarDocumentosMorador() {
         <strong>${escapeHtml(contrato.titulo || 'Contrato de Locação')}</strong> (Unidade ${escapeHtml(contrato.apt)})
       </div>
       <button type="button" class="btn-add" style="padding: 11px 18px; font-size: 14px;"
-        onclick="visualizarArquivoStorage('${escapeHtml(contrato.arquivo_url)}', 'Meu Contrato — Unidade ${escapeHtml(contrato.apt)}', 'documentos')">
+        onclick="visualizarArquivoStorage('${escapeJsAttr(contrato.arquivo_url)}', 'Meu Contrato — Unidade ${escapeJsAttr(contrato.apt)}', 'documentos')">
         👁️ Visualizar / Baixar Meu Contrato
       </button>
     `;
@@ -5181,10 +6398,19 @@ function calcularMultaAtrasoUnidade(u = {}, chaveMes = '', cfg = configVenciment
   const isEmAnalise = !pago && statusPix === 'em_analise';
   const isentar = !!u.isentar_multa_atraso;
 
-  // Se já enviou comprovante/pagamento ('em_analise') com data válida, avalia pela data informada
+  // Em análise: usa data REAL do envio no servidor (enviado_em) para impedir data retroativa.
+  // Se o comprovante bancário provar pagamento no prazo, o admin pode isentar manualmente.
+  const dataPagtoInformadaIso = /^\d{4}-\d{2}-\d{2}$/.test(String(u.data_pagto || '').trim())
+    ? String(u.data_pagto).trim()
+    : '';
+  const dataEnvioIso = isEmAnalise
+    ? (extrairDataIsoSP(u.enviado_em || u.atualizado_em) || hoje.iso)
+    : '';
+  const divergenciaData = !!(isEmAnalise && dataPagtoInformadaIso && dataEnvioIso && dataPagtoInformadaIso < dataEnvioIso);
+
   let dataRef = hoje.iso;
-  if (isEmAnalise && /^\d{4}-\d{2}-\d{2}$/.test(String(u.data_pagto || '').trim())) {
-    dataRef = String(u.data_pagto).trim();
+  if (isEmAnalise) {
+    dataRef = dataEnvioIso || hoje.iso;
   }
 
   const naVigencia = isMesNaVigenciaMulta(chave, cfg);
@@ -5198,9 +6424,15 @@ function calcularMultaAtrasoUnidade(u = {}, chaveMes = '', cfg = configVenciment
   const valCond = parseFloat(u.valor_condominio) || 0;
   const multasManuais = parseFloat(u.valor_multa) || 0;
   const multaAtrasoAtualSalva = parseFloat(u.multa_atraso) || 0;
+  const acrescimoPixSalvo = parseFloat(u.acrescimo_pix) || 0;
   const baseValor = (valAlug + valCond) > 0
     ? (valAlug + valCond)
-    : Math.max((parseFloat(u.valor) || 0) - multasManuais - multaAtrasoAtualSalva, 0);
+    : Math.max((parseFloat(u.valor) || 0) - multasManuais - multaAtrasoAtualSalva - acrescimoPixSalvo, 0);
+
+  const usaPix = usaMetodoPix(u.modo1, u.modo2);
+  const acrescimoPix = (pago || isEmAnalise)
+    ? acrescimoPixSalvo
+    : (usaPix ? calcularAcrescimoPix(baseValor) : 0);
 
   const multa10Simulada = Math.round(baseValor * (MULTA_ATE_5_DIAS_PCT / 100) * 100) / 100;
   const multa20Simulada = Math.round(baseValor * (MULTA_ACIMA_5_DIAS_PCT / 100) * 100) / 100;
@@ -5220,9 +6452,9 @@ function calcularMultaAtrasoUnidade(u = {}, chaveMes = '', cfg = configVenciment
     multaAtraso = multaAtrasoAtualSalva;
   }
 
-  const totalAtualizado = Math.round((baseValor + multasManuais + multaAtraso) * 100) / 100;
-  const totalCom10 = Math.round((baseValor + multasManuais + multa10Simulada) * 100) / 100;
-  const totalCom20 = Math.round((baseValor + multasManuais + multa20Simulada) * 100) / 100;
+  const totalAtualizado = Math.round((baseValor + multasManuais + multaAtraso + acrescimoPix) * 100) / 100;
+  const totalCom10 = Math.round((baseValor + multasManuais + multa10Simulada + acrescimoPix) * 100) / 100;
+  const totalCom20 = Math.round((baseValor + multasManuais + multa20Simulada + acrescimoPix) * 100) / 100;
 
   let categoria = 'no_prazo';
   let tituloStatus = `No prazo (venc. ${dataVencBR})`;
@@ -5295,6 +6527,8 @@ function calcularMultaAtrasoUnidade(u = {}, chaveMes = '', cfg = configVenciment
     baseValor,
     multasManuais,
     multaAtraso,
+    usaPix,
+    acrescimoPix,
     multa10Simulada,
     multa20Simulada,
     totalAtualizado,
@@ -5304,7 +6538,10 @@ function calcularMultaAtrasoUnidade(u = {}, chaveMes = '', cfg = configVenciment
     urgente,
     tituloStatus,
     badgeClasse,
-    dataReferenciaUsada: dataRef
+    dataReferenciaUsada: dataRef,
+    dataPagtoInformadaIso,
+    dataEnvioIso,
+    divergenciaData
   };
 }
 
@@ -5341,6 +6578,26 @@ async function sincronizarMultasAtrasoNoBanco(chaveMes = null) {
       };
       atualizarCamposConfigVencimentoUI();
     }
+    if (data && data.acrescimo_pix_valor !== undefined && data.acrescimo_pix_valor !== null) {
+      schemaAcrescimoPixConfigDisponivel = true;
+      acrescimoPixTipoGlobal = String(data.acrescimo_pix_tipo || 'fixo').toLowerCase() === 'percentual'
+        ? 'percentual'
+        : 'fixo';
+      acrescimoPixValorGlobal = Math.max(parseFloat(data.acrescimo_pix_valor) || 0, 0);
+      try {
+        localStorage.setItem(CHAVE_LOCAL_ACRESCIMO_PIX, JSON.stringify({
+          tipo: acrescimoPixTipoGlobal,
+          valor: acrescimoPixValorGlobal
+        }));
+      } catch (e) {}
+      const elT = document.getElementById('acrescimoPixTipoGlobal');
+      const elV = document.getElementById('acrescimoPixValorGlobal');
+      const elAv = document.getElementById('avisoSchemaAcrescimoPixSql');
+      if (elT && document.activeElement !== elT) elT.value = acrescimoPixTipoGlobal;
+      if (elV && document.activeElement !== elV) elV.value = acrescimoPixValorGlobal > 0 ? acrescimoPixValorGlobal.toFixed(2) : '';
+      if (elAv) elAv.style.display = 'none';
+      atualizarPreviewAcrescimoPixAdmin();
+    }
     return true;
   } catch (e) {
     return false;
@@ -5362,11 +6619,14 @@ function renderizarBannerVencimentoMorador(info) {
 
   if (info.isEmAnalise) {
     classe += ' is-analise';
-    const dataInfoBR = info.dataReferenciaUsada ? formatarDataBR(info.dataReferenciaUsada) : '-';
+    const dataInfoBR = info.dataEnvioIso ? formatarDataBR(info.dataEnvioIso) : (info.dataReferenciaUsada ? formatarDataBR(info.dataReferenciaUsada) : '-');
+    const notaDiv = info.divergenciaData
+      ? ` <em>(Data informada: ${formatarDataBR(info.dataPagtoInformadaIso)} — a administração confirmará a data no comprovante bancário.)</em>`
+      : '';
     titulo = `⏳ Pagamento em conferência — ${info.nomeMesAno}`;
     corpo = (info.naVigencia && info.diasAtraso > 0)
-      ? `Seu envio foi registrado com data de pagamento em <strong>${dataInfoBR}</strong> (${info.diasAtraso} dia(s) após o vencimento ${info.dataVencBR}, sujeito à multa de ${info.pctMulta}% = <strong>${formatarMoeda(info.multaAtraso)}</strong>). Aguarde a confirmação da administração.`
-      : `Seu pagamento de <strong>${info.nomeMesAno}</strong> (enviado com data ${dataInfoBR}) está aguardando conferência da administração.`;
+      ? `Seu envio foi registrado em <strong>${dataInfoBR}</strong> (${info.diasAtraso} dia(s) após o vencimento ${info.dataVencBR}, sujeito à multa de ${info.pctMulta}% = <strong>${formatarMoeda(info.multaAtraso)}</strong>).${notaDiv} Aguarde a confirmação da administração.`
+      : `Seu pagamento de <strong>${info.nomeMesAno}</strong> (enviado em ${dataInfoBR}) está aguardando conferência da administração.${notaDiv}`;
   } else if (info.categoria === 'isenta') {
     classe += ' is-isenta';
     titulo = `🛡️ Multa por atraso isenta — ${info.nomeMesAno}`;
@@ -5551,17 +6811,23 @@ function montarTextoCobrancaWhatsapp(item) {
   const linkPortal = `${window.location.origin}${window.location.pathname}`;
   const nome = (unidade.morador || '').trim() || 'Condômino(a)';
   const unidadeNome = (unidade.apt || '').trim() || 'Unidade';
-  const pixChave = chavePixAtualGlobal || PIX_PADRAO_CHAVE;
-  const favorecido = beneficiarioPixAtualGlobal || PIX_PADRAO_BENEFICIARIO;
+  const pixChave = chavePixAtualGlobal || '(chave Pix não configurada)';
+  const favorecido = beneficiarioPixAtualGlobal || locadorNomeAtualGlobal || 'Administração';
 
-  const extrasBloco = info.multasManuais > 0
-    ? `
-➕ *Multas/Encargos adicionais:* ${formatarMoeda(info.multasManuais)}`
-    : '';
-  const extrasLinha = info.multasManuais > 0
-    ? `
-• Multas/Encargos adicionais: ${formatarMoeda(info.multasManuais)}`
-    : '';
+  let extrasBloco = '';
+  let extrasLinha = '';
+  if (info.multasManuais > 0) {
+    extrasBloco += `
+➕ *Multas/Encargos adicionais:* ${formatarMoeda(info.multasManuais)}`;
+    extrasLinha += `
+• Multas/Encargos adicionais: ${formatarMoeda(info.multasManuais)}`;
+  }
+  if ((info.acrescimoPix || 0) > 0) {
+    extrasBloco += `
+➕ *Acréscimo pagamento via Pix:* ${formatarMoeda(info.acrescimoPix)}`;
+    extrasLinha += `
+• Acréscimo pagamento via Pix: ${formatarMoeda(info.acrescimoPix)}`;
+  }
   const prazoTxt = info.diasParaVencimento === 1 ? 'vence amanhã' : `faltam ${info.diasParaVencimento} dias`;
 
   let modelo = '';
@@ -5612,7 +6878,7 @@ ${linkPortal}`;
     .replaceAll('{base}', formatarMoeda(info.baseValor))
     .replaceAll('{extras_bloco}', extrasBloco)
     .replaceAll('{extras_linha}', extrasLinha)
-    .replaceAll('{extras}', formatarMoeda(info.multasManuais))
+    .replaceAll('{extras}', formatarMoeda((info.multasManuais || 0) + (info.acrescimoPix || 0)))
     .replaceAll('{multa}', formatarMoeda(info.multaAtraso))
     .replaceAll('{pct}', `${info.pctMulta.toFixed(2).replace('.', ',')}%`)
     .replaceAll('{total}', formatarMoeda(info.totalAtualizado))
@@ -5735,6 +7001,8 @@ async function carregarCobrancasAdmin() {
     if (error) throw error;
 
     const linhas = pendentes || [];
+    if (linhas.some(r => 'enviado_em' in r)) schemaEnviadoEmDisponivel = true;
+    if (linhas.some(r => 'acrescimo_pix' in r)) schemaAcrescimoPixUnidadeDisponivel = true;
     if (linhas.some(r => 'multa_atraso' in r)) {
       schemaMultaAtrasoDisponivel = true;
       if (avisoSql && schemaVigenciaMultaDisponivel) avisoSql.style.display = 'none';
@@ -5877,9 +7145,13 @@ function renderizarTabelaCobrancas() {
         ? `<strong style="color:${info.pctMulta >= 20 ? '#78281f' : '#c0392b'};">${formatarMoeda(info.multaAtraso)}</strong><div style="font-size:11px; color:#666;">${info.pctMulta.toFixed(2).replace('.', ',')}%</div>`
         : `<span style="color:#7f8c8d;">R$ 0,00</span>`);
 
-    const extrasHtml = info.multasManuais > 0
-      ? `<div style="font-size:11px; color:#c0392b;">+ Extras: ${formatarMoeda(info.multasManuais)}</div>`
-      : '';
+    let extrasHtml = '';
+    if (info.multasManuais > 0) {
+      extrasHtml += `<div style="font-size:11px; color:#c0392b;">+ Extras: ${formatarMoeda(info.multasManuais)}</div>`;
+    }
+    if ((info.acrescimoPix || 0) > 0) {
+      extrasHtml += `<div style="font-size:11px; color:#9c640c;">+ Acrésc. Pix: ${formatarMoeda(info.acrescimoPix)}</div>`;
+    }
 
     const idxGlobal = listaCobrancasCache.indexOf(item);
     const podeIsentar = info.naVigencia && info.diasAtraso > 0 && !info.isEmAnalise;
@@ -5896,7 +7168,10 @@ function renderizarTabelaCobrancas() {
         <strong>${escapeHtml(info.nomeMesAno)}</strong>
         <div style="font-size: 11px; color: #555;">Venc.: ${escapeHtml(info.dataVencBR)}</div>
       </td>
-      <td><span class="${info.badgeClasse}">${escapeHtml(info.tituloStatus)}</span></td>
+      <td>
+        <span class="${info.badgeClasse}">${escapeHtml(info.tituloStatus)}</span>
+        ${info.divergenciaData ? `<div class="badge-divergencia-data" title="Data informada (${escapeHtml(formatarDataBR(info.dataPagtoInformadaIso))}) anterior ao envio real (${escapeHtml(formatarDataBR(info.dataEnvioIso))}). Confira o comprovante!">⚠️ Info ${escapeHtml(formatarDataBR(info.dataPagtoInformadaIso))} ≠ Envio ${escapeHtml(formatarDataBR(info.dataEnvioIso))}</div>` : ''}
+      </td>
       <td>
         ${formatarMoeda(info.baseValor)}
         ${extrasHtml}
@@ -6284,7 +7559,11 @@ async function salvarObservacaoCaixa(escopo) {
     if (error) throw error;
 
     observacoesCaixaCache[chave] = { chave, texto, atualizado_em: agora };
-    preencherCamposObservacoesCaixa();
+    const dtId = escopo === 'global' ? 'caixaObsGlobalData' : 'caixaObsMesData';
+    const dtEl = document.getElementById(dtId);
+    if (dtEl) {
+      dtEl.textContent = `Salvo em ${new Date(agora).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`;
+    }
     mostrarToast(
       escopo === 'global'
         ? '✅ Observação geral do caixa salva!'
@@ -6978,8 +8257,30 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Inicializa áreas de arrastar arquivos, verifica atualizações de cache e inicia o sistema
+function ligarRastreamentoDirtyTabelas() {
+  ['tabelaCorpoUnidades', 'tabelaCorpoGastos', 'tabelaCorpoContas'].forEach(tbodyId => {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody || tbody.dataset.dirtyBound === '1') return;
+    tbody.dataset.dirtyBound = '1';
+    const marcar = (e) => {
+      const tr = e.target && e.target.closest ? e.target.closest('tr') : null;
+      if (tr) tr.setAttribute('data-dirty', '1');
+    };
+    tbody.addEventListener('input', marcar);
+    tbody.addEventListener('change', marcar);
+  });
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (timerAutoSave || salvandoEstadoAgora || temAlteracoesPendentesSalvar) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+// Inicializa áreas de arrastar arquivos, rastreio seguro de alterações, cache e aplicação
 inicializarDropzones();
+ligarRastreamentoDirtyTabelas();
 verificarAtualizacaoAutomaticaCache();
 iniciarAplicacao();
 
